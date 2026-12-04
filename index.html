@@ -1419,6 +1419,131 @@
       color: #ffffff;
     }
 
+    /* =========================================================
+       교시 칸: 위 머리줄(교시·시간) 고정 + 아래 과목 영역
+       ========================================================= */
+
+    .pcell,
+    .pcell.next,
+    .pcell.chg,
+    .pcell.chg.next,
+    .pcell.chg.now,
+    .pcell.chg.done {
+      padding: 0;
+      gap: 0;
+      justify-content: flex-start;
+      align-items: stretch;
+      background: #ffffff;
+      box-shadow: none;
+    }
+
+    .phead {
+      height: 46px;
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      border-bottom: 1px solid var(--line);
+      background: var(--subtle);
+    }
+
+    .phead .pnum {
+      font-size: 14px;
+      line-height: 1.2;
+    }
+
+    .phead .ptime {
+      line-height: 1.2;
+    }
+
+    .pbody {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      padding: 8px 6px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* 지금 교시 */
+    .pcell.now::before {
+      content: none;
+    }
+
+    .pcell.now .phead {
+      border-bottom-color: var(--navy);
+      background: var(--navy);
+    }
+
+    .pcell.now .phead .pnum {
+      color: #ffffff;
+    }
+
+    .pcell.now .phead .ptime {
+      color: #c9d3ea;
+    }
+
+    .pcell.now .pbody {
+      background: var(--navy);
+    }
+
+    .pcell.now .pbody::before {
+      content: '지금';
+      position: absolute;
+      top: 0;
+      left: 0;
+      padding: 2px 6px;
+      background: #ffffff;
+      color: var(--navy);
+      font-size: 10px;
+      font-weight: 700;
+    }
+
+    /* 다음 교시 */
+    .pcell.next .phead {
+      box-shadow: inset 0 3px 0 var(--navy);
+      background: var(--navy-hover);
+    }
+
+    /* 지난 교시 */
+    .pcell.done .phead {
+      background: #f6f6f7;
+    }
+
+    .pcell.done .pbody {
+      background: #fafafa;
+    }
+
+    /* 바뀐 교시: 과목 영역만 주황 */
+    .pcell.chg .pbody {
+      background: var(--chg-bg);
+      box-shadow: inset 0 -4px 0 var(--chg);
+    }
+
+    .pcell.chg.now .pbody {
+      background: var(--navy);
+      box-shadow: inset 0 -5px 0 var(--chg);
+    }
+
+    .pcell.chg.done .pbody {
+      background: #fbf3ee;
+      box-shadow: inset 0 -4px 0 #f3c4a6;
+    }
+
+    @media (max-width: 700px) {
+      .tt-strip {
+        grid-auto-columns: minmax(78px, 1fr);
+      }
+
+      .phead .ptime {
+        font-size: 10px;
+        letter-spacing: -.3px;
+      }
+    }
+
     .tt-swap {
       margin-left: 8px;
       padding: 2px 7px;
@@ -2373,9 +2498,13 @@ namesBox.style.setProperty('--fs', maxSize + 'px');
               }
             }
 
-            cell.appendChild(el('div', 'pnum', item.p + '교시'));
-            cell.appendChild(el('div', 'psub', item.subject || '—'));
-            cell.appendChild(el('div', 'ptime', item.start + (item.end ? '~' + item.end : '')));
+            // 위: 교시·시간(고정 머리줄) / 아래: 과목
+            const head = el('div', 'phead');
+            const body = el('div', 'pbody');
+
+            head.appendChild(el('div', 'pnum', item.p + '교시'));
+            head.appendChild(el('div', 'ptime', item.start + (item.end ? '~' + item.end : '')));
+            body.appendChild(el('div', 'psub', item.subject || '—'));
 
             if (item.changed) {
               cell.classList.add('chg');
@@ -2383,9 +2512,12 @@ namesBox.style.setProperty('--fs', maxSize + 'px');
 
               // 요일을 통째로 바꾼 날은 그 요일 시간표와 또 다른 교시에만 표시를 붙입니다.
               if (!swap || item.subject !== item.source) {
-                cell.appendChild(el('span', 'pbadge', '변경'));
+                body.appendChild(el('span', 'pbadge', '변경'));
               }
             }
+
+            cell.appendChild(head);
+            cell.appendChild(body);
 
             strip.appendChild(cell);
           });
