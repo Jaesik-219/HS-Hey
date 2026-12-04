@@ -259,7 +259,8 @@ function adminData(token) {
   const slots=data_('slots').map(r=>({id:r[0],date:r[1],start:r[2],end:r[3],status:r[4],bookingId:r[5]}));
   const rows=data_('bookings');
   const bookings=rows.map(r=>({id:r[B.id],studentId:r[B.sid],name:r[B.name],date:r[B.date],start:r[B.start],slotId:r[B.slot],
-    status:r[B.status],created:r[B.created],topic:r[B.topic],memo:r[B.memo],notion:notionLabel_(r)}));
+    status:r[B.status],created:r[B.created],topic:r[B.topic],memo:r[B.memo],notion:notionLabel_(r),
+    notionError:(r[B.nst]||'').indexOf('ERROR')===0?r[B.nst].replace(/^ERROR:\s*/,''):''}));
   const count=k=>bookings.filter(b=>b.notion===k).length;
   return {settings:s,slots:slots,bookings:bookings,status:state_(s),
     notion:{ready:notionReady_(),done:count('done'),pending:count('pending'),error:count('error')}};
