@@ -393,9 +393,9 @@ const rt_ = s => s ? [{type:'text',text:{content:String(s).slice(0,2000)}}] : []
 // 시트 표시값(예: '2026-11-11 8:06', '2026. 11. 11 오후 3:20')을 노션 날짜 형식으로 바꿉니다. 못 읽으면 ''.
 function isoKst_(text) {
   const v=String(text||'').trim();
-  const m=v.match(/(\d{4})\D{1,3}(\d{1,2})\D{1,3}(\d{1,2})\D*?(오전|오후|AM|PM)?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?/i);
+  const m=v.match(/(\d{4})\D{1,3}(\d{1,2})\D{1,3}(\d{1,2})\D*?(오전|오후|AM|PM)?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?/i);
   if (!m) return '';
-  let h=Number(m[5]); const ap=(m[4]||'').toUpperCase();
+  let h=Number(m[5]); const ap=(m[4]||m[8]||'').toUpperCase();
   if ((ap==='오후'||ap==='PM') && h<12) h+=12;
   if ((ap==='오전'||ap==='AM') && h===12) h=0;
   const p2=n=>String(n).padStart(2,'0');
