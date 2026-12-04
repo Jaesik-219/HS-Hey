@@ -173,7 +173,9 @@
       font-size: clamp(16px, 2.4vw, 26px);
       font-weight: 800;
       line-height: 1.2;
-      overflow-wrap: anywhere;
+      /* 단어 중간에서 끊지 않고 띄어쓰기에서만 줄을 바꿉니다. (세포와 / 물질대사) */
+      word-break: keep-all;
+      overflow-wrap: break-word;
     }
 
     .pcell.empty .psub {
@@ -1533,6 +1535,46 @@
       box-shadow: inset 0 -4px 0 #f3c4a6;
     }
 
+    .phead.time-chg .ptime {
+      color: var(--chg-ink);
+      font-weight: 700;
+    }
+
+    .pcell.now .phead.time-chg .ptime {
+      color: #ffd2b3;
+    }
+
+    .period-row.time-changed b,
+    .period-row.time-changed input {
+      color: var(--chg-ink);
+    }
+
+    .period-row.time-changed input {
+      border-color: #f3c4a6;
+      background: var(--chg-bg);
+    }
+
+    .calc-row {
+      margin-bottom: 10px;
+      padding: 8px 10px;
+      border: 1px dashed var(--navy-line);
+      background: #ffffff;
+      font-size: 13px;
+    }
+
+    .teacher .calc-row input[type="number"] {
+      width: 58px;
+      padding: 6px;
+    }
+
+    .teacher .calc-row input[type="time"] {
+      padding: 6px;
+    }
+
+    #timeBox.has-change > summary {
+      color: var(--chg-ink);
+    }
+
     @media (max-width: 700px) {
       .tt-strip {
         grid-auto-columns: minmax(78px, 1fr);
@@ -1851,6 +1893,11 @@
         return (d.getMonth() + 1) + '/' + d.getDate();
       }
 
+      // 그날 교시 시각이 바뀌었는지 (단축 수업 등)
+      function hasTimeChange(tt, d) {
+        return Object.keys((tt.times || {})[ymd(d)] || {}).length > 0;
+      }
+
       // 그날을 다른 요일 시간표로 운영하면 그 요일(1~5), 아니면 0
       function swapDayOf(tt, d) {
         const changes = (tt.changes || {})[ymd(d)] || {};
@@ -1868,6 +1915,7 @@
         const base = (w >= 1 && w <= 5 && tt.base && tt.base[w]) || [];
         const source = swap ? (tt.base[swap] || []) : base;
         const changes = (tt.changes || {})[ymd(d)] || {};
+        const times = (tt.times || {})[ymd(d)] || {};
 
         return (tt.periods || []).map(function (period) {
           const key = String(period.p);
@@ -1875,11 +1923,15 @@
           const sourceSubject = source[period.p - 1] || '';
           const hasChange = Object.prototype.hasOwnProperty.call(changes, key);
           const subject = hasChange ? changes[key] : sourceSubject;
+          const time = times[key];
 
           return {
             p: period.p,
-            start: period.start,
-            end: period.end,
+            start: time ? time[0] : period.start,
+            end: time ? time[1] : period.end,
+            baseStart: period.start,
+            baseEnd: period.end,
+            timeChanged: !!time && (time[0] !== period.start || time[1] !== period.end),
             subject: subject,
             base: baseSubject,
             source: sourceSubject,
@@ -2468,6 +2520,10 @@ namesBox.style.setProperty('--fs', maxSize + 'px');
             dateBox.appendChild(el('span', 'tt-swap', DAY_KO[swap] + '요일 시간표로 운영'));
           }
 
+          if (hasTimeChange(tt, pick.date)) {
+            dateBox.appendChild(el('span', 'tt-swap', '시간 변경'));
+          }
+
           dateBox.appendChild(el('span', 'tt-class', cls + '반'));
 
           if (!pick.list.length) {
@@ -2504,6 +2560,11 @@ namesBox.style.setProperty('--fs', maxSize + 'px');
 
             head.appendChild(el('div', 'pnum', item.p + '교시'));
             head.appendChild(el('div', 'ptime', item.start + (item.end ? '~' + item.end : '')));
+
+            if (item.timeChanged) {
+              head.classList.add('time-chg');
+              head.title = '원래 ' + item.baseStart + '~' + item.baseEnd;
+            }
             body.appendChild(el('div', 'psub', item.subject || '—'));
 
             if (item.changed) {
@@ -2583,6 +2644,10 @@ namesBox.style.setProperty('--fs', maxSize + 'px');
 
             if (swap) {
               th.appendChild(el('span', 'week-swap', DAY_KO[swap] + ' 시간표'));
+            }
+
+            if (hasTimeChange(tt, d)) {
+              th.appendChild(el('span', 'week-swap', '시간 변경'));
             }
 
             head.appendChild(th);
@@ -2855,6 +2920,32 @@ namesBox.style.setProperty('--fs', maxSize + 'px');
                   </div>
 
                   <div class="teacher-msg" id="dayMsg" role="status"></div>
+
+                  <details class="paste-box" id="timeBox">
+                    <summary>이 날짜 교시 시각 바꾸기 (단축 수업 등 · 모든 학급 공통)</summary>
+
+                    <p class="hint">
+                      그날에만 적용됩니다. 직접 고치거나, 아래 값을 넣고 ‘자동 계산’을 누르세요.
+                    </p>
+
+                    <div class="row calc-row">
+                      <label>1교시 시작 <input id="calcStart" type="time" value="08:40"></label>
+                      <label>수업 <input id="calcClass" type="number" min="10" max="90" value="40"> 분</label>
+                      <label>쉬는 시간 <input id="calcBreak" type="number" min="0" max="60" value="10"> 분</label>
+                      <label>점심 <input id="calcLunchAfter" type="number" min="0" max="10" value="4"> 교시 뒤
+                        <input id="calcLunch" type="number" min="0" max="120" value="50"> 분</label>
+                      <button id="calcApply" type="button">자동 계산</button>
+                    </div>
+
+                    <div id="dayTimeRows"></div>
+
+                    <div class="row">
+                      <button class="primary" id="timeSave" type="button">이 날짜 시각 저장</button>
+                      <button id="timeReset" type="button">기본 시각으로 되돌리기</button>
+                    </div>
+
+                    <div class="teacher-msg" id="timeMsg" role="status"></div>
+                  </details>
 
                   <h2 style="margin-top: 14px;">예정된 변경</h2>
                   <div id="changeList"></div>
@@ -3512,6 +3603,8 @@ namesBox.style.setProperty('--fs', maxSize + 'px');
           $('changeList').textContent = '';
           $('baseTable').textContent = '';
           $('periodRows').textContent = '';
+          $('dayTimeRows').textContent = '';
+          note('timeMsg');
           note('dayMsg');
           note('baseMsg');
           note('periodMsg');
@@ -3586,6 +3679,7 @@ namesBox.style.setProperty('--fs', maxSize + 'px');
             fmtDay(date) +
             (weekday === 0 || weekday === 6 ? ' · 주말' : '') +
             (swap ? ' · ' + DAY_KO[swap] + '요일 시간표로 운영' : '') +
+            (hasTimeChange(ttData, date) ? ' · 시간 변경' : '') +
             (changedCount ? ' · 변경 ' + changedCount + '개' : '');
 
           list.forEach(function (item) {
@@ -3606,7 +3700,137 @@ namesBox.style.setProperty('--fs', maxSize + 'px');
             cell.appendChild(el('span', 'meta', '원래: ' + (item.base || '없음')));
             grid.appendChild(cell);
           });
+
+          renderDayTimes(list);
         }
+
+        // 그날의 교시 시각 입력 칸
+        function renderDayTimes(list) {
+          const box = $('dayTimeRows');
+          box.textContent = '';
+
+          list.forEach(function (item) {
+            const row = el('div', 'row period-row' + (item.timeChanged ? ' time-changed' : ''));
+            const start = el('input');
+            const end = el('input');
+
+            start.type = 'time';
+            end.type = 'time';
+            start.value = item.start;
+            end.value = item.end;
+            start.dataset.base = item.baseStart;
+            end.dataset.base = item.baseEnd;
+
+            function mark() {
+              row.classList.toggle(
+                'time-changed',
+                start.value !== start.dataset.base || end.value !== end.dataset.base
+              );
+            }
+
+            start.oninput = mark;
+            end.oninput = mark;
+
+            row.appendChild(el('b', '', item.p + '교시'));
+            row.appendChild(start);
+            row.appendChild(el('span', '', '~'));
+            row.appendChild(end);
+            row.appendChild(el('span', 'meta', '기본 ' + item.baseStart + '~' + item.baseEnd));
+            box.appendChild(row);
+          });
+
+          $('timeBox').classList.toggle('has-change', list.some(function (item) {
+            return item.timeChanged;
+          }));
+        }
+
+        function readDayTimes() {
+          const rows = Array.from($('dayTimeRows').querySelectorAll('.period-row'));
+
+          return rows.map(function (row) {
+            const inputs = row.querySelectorAll('input');
+            return {
+              start: inputs[0].value,
+              end: inputs[1].value,
+              same: inputs[0].value === inputs[0].dataset.base &&
+                inputs[1].value === inputs[1].dataset.base
+            };
+          });
+        }
+
+        $('calcApply').onclick = function () {
+          const rows = Array.from($('dayTimeRows').querySelectorAll('.period-row'));
+          const classMin = Number($('calcClass').value) || 0;
+          const breakMin = Number($('calcBreak').value) || 0;
+          const lunchAfter = Number($('calcLunchAfter').value) || 0;
+          const lunchMin = Number($('calcLunch').value) || 0;
+          let t = toMin($('calcStart').value);
+
+          if (t < 0 || classMin <= 0 || !rows.length) {
+            note('timeMsg', '1교시 시작 시각과 수업 시간을 확인하세요.', 'err');
+            return;
+          }
+
+          rows.forEach(function (row, index) {
+            const inputs = row.querySelectorAll('input');
+
+            inputs[0].value = fromMin(t);
+            inputs[1].value = fromMin(t + classMin);
+            inputs[0].oninput();
+
+            t += classMin + (index + 1 === lunchAfter ? lunchMin : breakMin);
+          });
+
+          note('timeMsg', '계산했습니다. 확인 후 ‘이 날짜 시각 저장’을 누르세요.');
+        };
+
+        function saveTimes(times, okText) {
+          const date = $('dayDate').value;
+
+          if (!date) {
+            note('timeMsg', '날짜를 고르세요.', 'err');
+            return;
+          }
+
+          saveTt(
+            { action: 'ttSaveTimes', date: date, times: times },
+            'timeMsg',
+            $('timeSave'),
+            function (result) {
+              ttData.times = result.times;
+              renderDay();
+              renderChangeList();
+              note('timeMsg', fmtDay(parseYmd(date)) + ' ' + okText, 'ok');
+            }
+          );
+        }
+
+        $('timeSave').onclick = function () {
+          const times = readDayTimes();
+          const bad = times.findIndex(function (t) {
+            return !t.start || !t.end || t.end <= t.start;
+          });
+
+          if (bad >= 0) {
+            note('timeMsg', (bad + 1) + '교시 시각을 확인하세요.', 'err');
+            return;
+          }
+
+          const allSame = times.every(function (t) {
+            return t.same;
+          });
+
+          saveTimes(
+            allSame ? [] : times.map(function (t) {
+              return { start: t.start, end: t.end };
+            }),
+            allSame ? '교시 시각을 기본으로 두었습니다.' : '교시 시각을 저장했습니다. 모든 학급에 적용됩니다.'
+          );
+        };
+
+        $('timeReset').onclick = function () {
+          saveTimes([], '교시 시각을 기본으로 되돌렸습니다.');
+        };
 
         // 요일 바꾸기: 고른 요일의 기본 과목으로 칸을 채웁니다(저장 전까지는 미리보기).
         $('daySwap').addEventListener('change', function () {
@@ -3643,11 +3867,17 @@ namesBox.style.setProperty('--fs', maxSize + 'px');
           box.textContent = '';
 
           const today = ymd(new Date());
-          const dates = Object.keys((ttData && ttData.changes) || {})
-            .filter(function (date) {
-              return date >= today;
-            })
-            .sort();
+          const dateSet = {};
+
+          Object.keys((ttData && ttData.changes) || {})
+            .concat(Object.keys((ttData && ttData.times) || {}))
+            .forEach(function (date) {
+              if (date >= today) {
+                dateSet[date] = true;
+              }
+            });
+
+          const dates = Object.keys(dateSet).sort();
 
           let count = 0;
 
@@ -3661,7 +3891,9 @@ namesBox.style.setProperty('--fs', maxSize + 'px');
               return swap ? item.subject !== item.source : item.changed;
             });
 
-            if (!swap && !extra.length) {
+            const timeChanged = hasTimeChange(ttData, day);
+
+            if (!swap && !extra.length && !timeChanged) {
               return;
             }
 
@@ -3674,6 +3906,10 @@ namesBox.style.setProperty('--fs', maxSize + 'px');
 
             if (swap) {
               title.appendChild(el('span', 'tag-swap', DAY_KO[swap] + '요일 시간표로 운영'));
+            }
+
+            if (timeChanged) {
+              title.appendChild(el('span', 'tag-swap', '시간 변경'));
             }
 
             left.appendChild(title);

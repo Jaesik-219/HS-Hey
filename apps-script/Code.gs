@@ -113,6 +113,8 @@ function doPost(e) {
         return json_(saveDay_(validCls_(b.class), b.date, b.subjects, b.asDay));
       case 'ttSavePeriods':
         return json_(savePeriods_(b.periods));
+      case 'ttSaveTimes':
+        return json_(saveTimes_(b.date, b.times));
 
       default:
         return json_({ ok: false, error: '알 수 없는 요청입니다.' });
@@ -258,6 +260,7 @@ function refreshCache_(cls) {
    - tt_changes : class | date(yyyy-MM-dd) | period | subject | updatedAt
      (해당 날짜·교시에 행이 있으면 기본 시간표 대신 그 과목을 표시, 빈 과목 = 수업 없음)
      (period가 0인 행 = 요일 바꾸기, subject에 '월'~'금': 그날은 그 요일 시간표로 운영)
+   - period_changes : date | period | start | end | updatedAt   (단축 수업 등 그날의 교시 시각, 모든 학급 공통)
    ========================================================= */
 
 function ensureTtSheets_() {
@@ -284,6 +287,13 @@ function ensureTtSheets_() {
     const sh = ss.insertSheet('tt_changes');
     sh.getRange('A:D').setNumberFormat('@');
     sh.getRange(1, 1, 1, 5).setValues([['class', 'date', 'period', 'subject', 'updatedAt']]);
+    sh.setFrozenRows(1);
+  }
+
+  if (!ss.getSheetByName('period_changes')) {
+    const sh = ss.insertSheet('period_changes');
+    sh.getRange('A:D').setNumberFormat('@');
+    sh.getRange(1, 1, 1, 5).setValues([['date', 'period', 'start', 'end', 'updatedAt']]);
     sh.setFrozenRows(1);
   }
 }
@@ -385,11 +395,43 @@ function readChanges_(cls, fromDate) {
   return out;
 }
 
+function readTimeRows_() {
+  const sh = ttSheet_('period_changes');
+  const last = sh.getLastRow();
+  if (last < 2) return [];
+  return sh.getRange(2, 1, last - 1, 5).getDisplayValues()
+    .map(function (r) {
+      return {
+        date: String(r[0]).trim(),
+        period: Number(r[1]),
+        start: String(r[2]).trim(),
+        end: String(r[3]).trim(),
+        updatedAt: String(r[4])
+      };
+    })
+    .filter(function (t) {
+      return /^\d{4}-\d{2}-\d{2}$/.test(t.date) && t.period >= 1 && t.period <= TT_MAX_PERIODS;
+    });
+}
+
+// { 'yyyy-MM-dd': { '1': ['08:40', '09:20'], … } }
+function readTimes_(fromDate) {
+  const out = {};
+  readTimeRows_().forEach(function (t) {
+    if (t.date < fromDate) return;
+    if (!out[t.date]) out[t.date] = {};
+    out[t.date][String(t.period)] = [t.start, t.end];
+  });
+  return out;
+}
+
 function readTimetable_(cls) {
+  const from = dateStr_(Date.now() - 14 * 86400000);
   return {
     periods: readPeriods_(),
     base: readBase_(cls),
-    changes: readChanges_(cls, dateStr_(Date.now() - 14 * 86400000)),
+    changes: readChanges_(cls, from),
+    times: readTimes_(from),
     today: dateStr_(Date.now())
   };
 }
@@ -488,18 +530,47 @@ function saveDay_(cls, date, subjects, asDay) {
   });
 }
 
-// 교시 시각 저장 (모든 학급 공통): periods = [{start:'08:40', end:'09:30'}, …]
-function savePeriods_(periods) {
-  if (!Array.isArray(periods) || !periods.length) throw new Error('교시를 1개 이상 입력하세요.');
-  if (periods.length > TT_MAX_PERIODS) throw new Error('교시는 최대 ' + TT_MAX_PERIODS + '개입니다.');
+function checkTimes_(periods) {
   const re = /^([01]\d|2[0-3]):[0-5]\d$/;
-  const rows = periods.map(function (p, i) {
+  return periods.map(function (p, i) {
     const start = String((p && p.start) || '').trim();
     const end = String((p && p.end) || '').trim();
     if (!re.test(start) || !re.test(end)) throw new Error((i + 1) + '교시 시각을 확인하세요.');
     if (end <= start) throw new Error((i + 1) + '교시 끝 시각이 시작보다 빨라요.');
     return [String(i + 1), start, end];
   });
+}
+
+// 그날만 교시 시각 바꾸기 (단축 수업 등, 모든 학급 공통)
+// times = [{start, end}, …] (1교시부터 순서대로). 빈 배열이면 그날의 시각 변경을 지웁니다.
+function saveTimes_(date, times) {
+  date = validDate_(date);
+  if (!Array.isArray(times)) throw new Error('시각 값이 없습니다.');
+  if (times.length > TT_MAX_PERIODS) throw new Error('교시는 최대 ' + TT_MAX_PERIODS + '개입니다.');
+  const fresh = checkTimes_(times);
+  return withLock_(function () {
+    const keepFrom = dateStr_(Date.now() - TT_KEEP_DAYS * 86400000);
+    const stamp = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm');
+    const rows = readTimeRows_()
+      .filter(function (t) { return t.date !== date && t.date >= keepFrom; })
+      .map(function (t) { return [t.date, String(t.period), t.start, t.end, t.updatedAt]; });
+    fresh.forEach(function (r) { rows.push([date, r[0], r[1], r[2], stamp]); });
+
+    const sh = ttSheet_('period_changes');
+    const last = sh.getLastRow();
+    if (last >= 2) sh.getRange(2, 1, last - 1, 5).clearContent();
+    if (rows.length) sh.getRange(2, 1, rows.length, 5).setNumberFormat('@').setValues(rows);
+
+    clearTtCache_(listClasses_());
+    return { ok: true, times: readTimes_(dateStr_(Date.now() - 14 * 86400000)) };
+  });
+}
+
+// 교시 시각 저장 (모든 학급 공통): periods = [{start:'08:40', end:'09:30'}, …]
+function savePeriods_(periods) {
+  if (!Array.isArray(periods) || !periods.length) throw new Error('교시를 1개 이상 입력하세요.');
+  if (periods.length > TT_MAX_PERIODS) throw new Error('교시는 최대 ' + TT_MAX_PERIODS + '개입니다.');
+  const rows = checkTimes_(periods);
   return withLock_(function () {
     const sh = ttSheet_('periods');
     const last = sh.getLastRow();
