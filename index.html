@@ -1690,6 +1690,29 @@
       background: #f5f8ff;
     }
 
+    .msg-plan {
+      margin: 8px 0;
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-left: 3px solid var(--chg);
+      background: #ffffff;
+    }
+
+    .msg-plan b {
+      color: var(--navy);
+    }
+
+    .msg-diff {
+      margin: 4px 0;
+      color: var(--chg-ink);
+      font-weight: 700;
+      white-space: pre;
+    }
+
+    #msgPreview .primary {
+      margin-top: 6px;
+    }
+
   </style>
 </head>
 
@@ -2947,6 +2970,26 @@ namesBox.style.setProperty('--fs', maxSize + 'px');
                     <div class="teacher-msg" id="timeMsg" role="status"></div>
                   </details>
 
+                  <details class="paste-box" id="msgBox">
+                    <summary>메시지 붙여넣기로 변경 반영 (메신저 시간표 변경 안내)</summary>
+
+                    <p class="hint">
+                      시간표 변경 안내 메시지를 그대로 붙여 넣으세요.
+                      과목이 <b id="msgClass">이 학급</b>으로 시작하는 줄(예: 2-5 국어)만 골라 반영합니다.
+                      메시지에 날짜가 있으면 그 날짜에, 없으면 위에서 고른 날짜에 반영합니다.
+                    </p>
+
+                    <textarea id="msgText" rows="8" placeholder="교사&#10;과목&#10;실제교실&#10;변경내용&#10;홍길동(12)&#10;2-5 국어&#10;2-5 교실&#10;3교시 => 5교시"></textarea>
+
+                    <div class="row">
+                      <button id="msgParse" type="button">분석하기</button>
+                      <span class="meta">결과를 확인한 뒤 반영하세요.</span>
+                    </div>
+
+                    <div id="msgPreview"></div>
+                    <div class="teacher-msg" id="msgMsg" role="status"></div>
+                  </details>
+
                   <h2 style="margin-top: 14px;">예정된 변경</h2>
                   <div id="changeList"></div>
                 </section>
@@ -2991,6 +3034,25 @@ namesBox.style.setProperty('--fs', maxSize + 'px');
 
                 <section class="box">
                   <h2>교시 시각 <span class="meta">(모든 학급 공통)</span></h2>
+                  <p class="hint">평소 교시 시각입니다. 아래에서 한번에 계산하거나 붙여 넣은 뒤 ‘교시 시각 저장’을 누르세요.</p>
+
+                  <div class="row calc-row">
+                    <label>교시 수 <input id="baseCount" type="number" min="1" max="10" value="7"></label>
+                    <label>1교시 시작 <input id="baseStart" type="time" value="08:40"></label>
+                    <label>수업 <input id="baseClass" type="number" min="10" max="90" value="50"> 분</label>
+                    <label>쉬는 시간 <input id="baseBreak" type="number" min="0" max="60" value="10"> 분</label>
+                    <label>점심 <input id="baseLunchAfter" type="number" min="0" max="10" value="4"> 교시 뒤
+                      <input id="baseLunch" type="number" min="0" max="120" value="60"> 분</label>
+                    <button id="baseCalc" type="button">자동 계산</button>
+                  </div>
+
+                  <details class="paste-box">
+                    <summary>시각표 붙여넣기</summary>
+                    <p class="hint">한 줄에 한 교시씩 붙여 넣으세요. 예) 1교시 08:40~09:30</p>
+                    <textarea id="periodPaste" rows="5" placeholder="1교시 08:40~09:30&#10;2교시 09:40~10:30&#10;3교시 10:40~11:30"></textarea>
+                    <button id="periodPasteApply" type="button">아래 칸에 채우기</button>
+                  </details>
+
                   <div id="periodRows"></div>
 
                   <div class="row">
@@ -3633,6 +3695,7 @@ namesBox.style.setProperty('--fs', maxSize + 'px');
             }
 
             ttData = result.tt;
+            $('msgClass').textContent = targetClass;
             periodDraft = ttData.periods.map(function (p) {
               return { start: p.start, end: p.end };
             });
@@ -4319,6 +4382,420 @@ namesBox.style.setProperty('--fs', maxSize + 'px');
           note('pasteMsg', text, parsed.periods > rows ? 'err' : 'ok');
           note('baseMsg');
         };
+
+        /* ----- 교시 시각 한번에 넣기 ----- */
+
+        function calcSchedule(count, start, classMin, breakMin, lunchAfter, lunchMin) {
+          let t = toMin(start);
+
+          if (t < 0 || classMin <= 0 || count < 1) {
+            return null;
+          }
+
+          const out = [];
+
+          for (let i = 0; i < count; i++) {
+            out.push({ start: fromMin(t), end: fromMin(t + classMin) });
+            t += classMin + (i + 1 === lunchAfter ? lunchMin : breakMin);
+          }
+
+          return out;
+        }
+
+        $('baseCalc').onclick = function () {
+          const count = Math.min(10, Math.max(1, Number($('baseCount').value) || 0));
+          const list = calcSchedule(
+            count,
+            $('baseStart').value,
+            Number($('baseClass').value) || 0,
+            Number($('baseBreak').value) || 0,
+            Number($('baseLunchAfter').value) || 0,
+            Number($('baseLunch').value) || 0
+          );
+
+          if (!list) {
+            note('periodMsg', '1교시 시작 시각과 수업 시간을 확인하세요.', 'err');
+            return;
+          }
+
+          periodDraft = list;
+          renderPeriods();
+          note('periodMsg', count + '교시까지 계산했습니다. 확인 후 ‘교시 시각 저장’을 누르세요.');
+        };
+
+        $('periodPasteApply').onclick = function () {
+          const list = [];
+
+          String($('periodPaste').value).split('\n').forEach(function (line) {
+            const m = line.match(
+              /(\d{1,2})\s*[:시]\s*(\d{2})\s*분?\s*[~\-–—]\s*(\d{1,2})\s*[:시]\s*(\d{2})/
+            );
+
+            if (m) {
+              list.push({
+                start: pad(Number(m[1])) + ':' + m[2],
+                end: pad(Number(m[3])) + ':' + m[4]
+              });
+            }
+          });
+
+          if (!list.length) {
+            note('periodMsg', '시각을 찾지 못했습니다. 예) 1교시 08:40~09:30', 'err');
+            return;
+          }
+
+          periodDraft = list.slice(0, 10);
+          $('baseCount').value = String(periodDraft.length);
+          renderPeriods();
+          note(
+            'periodMsg',
+            periodDraft.length + '교시까지 채웠습니다. 확인 후 ‘교시 시각 저장’을 누르세요.'
+          );
+        };
+
+        /* ----- 메시지 붙여넣기로 변경 반영 ----- */
+
+        let msgPlan = [];
+
+        const ARROW = '(?:=>|->|→|⇒|➡|⟹|>)';
+        const TEACHER_RE = /^[가-힣A-Za-z·]{2,12}\s*\(\s*\d{1,4}\s*\)$/;
+        const HEADER_WORDS = ['교사', '과목', '실제교실', '변경내용', '교실', '변경 내용', '실제 교실'];
+
+        // 메시지 안의 날짜 → yyyy-MM-dd
+        function findDate(s) {
+          let m = s.match(/(20\d{2})\s*[.\-\/년]\s*(\d{1,2})\s*[.\-\/월]\s*(\d{1,2})/);
+
+          if (m) {
+            return m[1] + '-' + pad(Number(m[2])) + '-' + pad(Number(m[3]));
+          }
+
+          m = s.match(/(\d{1,2})\s*월\s*(\d{1,2})\s*일/) ||
+            s.match(/(?:^|[^\d\-])(\d{1,2})[\/.](\d{1,2})(?=\s*(?:\(|[월화수목금토일]|$))/);
+
+          if (!m) {
+            return '';
+          }
+
+          const now = new Date();
+          const month = Number(m[1]);
+          let year = now.getFullYear();
+
+          if (month < now.getMonth() + 1 - 6) {
+            year += 1;
+          } else if (month > now.getMonth() + 1 + 6) {
+            year -= 1;
+          }
+
+          return year + '-' + pad(month) + '-' + pad(Number(m[2]));
+        }
+
+        function msgTokens(text) {
+          const tokens = [];
+
+          String(text || '').replace(/\r\n?/g, '\n').split('\n').forEach(function (line) {
+            line = line.trim();
+
+            if (!line) {
+              return;
+            }
+
+            if (line.indexOf('\t') >= 0) {
+              line.split('\t').forEach(function (c) {
+                if (c.trim()) {
+                  tokens.push(c.trim());
+                }
+              });
+            } else if (/^\S+\s*\(\s*\d+\s*\)\s{2,}/.test(line)) {
+              line.split(/\s{2,}/).forEach(function (c) {
+                tokens.push(c.trim());
+              });
+            } else {
+              tokens.push(line);
+            }
+          });
+
+          return tokens;
+        }
+
+        // 변경내용 → 동작
+        function parseChange(text) {
+          let m = text.match(new RegExp('(\\d{1,2})\\s*교시\\s*' + ARROW + '\\s*(\\d{1,2})\\s*교시'));
+
+          if (m) {
+            return { from: Number(m[1]), to: Number(m[2]) };
+          }
+
+          m = text.match(new RegExp('^(.*?)\\s*' + ARROW + '\\s*(\\d{1,2})\\s*교시'));
+
+          if (m) {
+            return { to: Number(m[2]), label: m[1].trim() };
+          }
+
+          m = text.match(new RegExp('(\\d{1,2})\\s*교시\\s*' + ARROW + '\\s*(.+)$'));
+
+          if (m) {
+            const target = m[2].trim();
+
+            if (/자습/.test(target)) {
+              return { from: Number(m[1]), set: '자습' };
+            }
+
+            if (/결강|휴강|취소|없음|삭제/.test(target)) {
+              return { from: Number(m[1]), set: '' };
+            }
+          }
+
+          return null;
+        }
+
+        function parseMessage(text, fallbackDate) {
+          const tokens = msgTokens(text);
+          const rows = [];
+          let date = '';
+          let i = 0;
+
+          while (i < tokens.length) {
+            const token = tokens[i];
+
+            if (TEACHER_RE.test(token)) {
+              rows.push({
+                date: date,
+                teacher: token,
+                subject: tokens[i + 1] || '',
+                room: tokens[i + 2] || '',
+                change: tokens[i + 3] || ''
+              });
+              i += 4;
+              continue;
+            }
+
+            if (HEADER_WORDS.indexOf(token) < 0) {
+              const found = findDate(token);
+
+              if (found) {
+                date = found;
+              }
+            }
+
+            i += 1;
+          }
+
+          const mine = [];
+          const others = [];
+          const unknown = [];
+          const target = String(cls).replace(/\s/g, '');
+
+          rows.forEach(function (row) {
+            const m = row.subject.match(/^(\d{1,2})\s*-\s*(\d{1,2})\s+(.+)$/);
+
+            if (!m || m[1] + '-' + m[2] !== target) {
+              others.push(row);
+              return;
+            }
+
+            row.subjectName = m[3].trim().slice(0, 20);
+            row.date = row.date || fallbackDate;
+            row.op = parseChange(row.change);
+
+            if (!row.op || !row.date) {
+              unknown.push(row);
+            } else {
+              mine.push(row);
+            }
+          });
+
+          return { rows: rows, mine: mine, others: others, unknown: unknown };
+        }
+
+        // 날짜별로 묶어 바뀔 시간표 계산 (빼는 교시를 먼저 비우고, 들어오는 교시를 채움)
+        function buildPlan(mine) {
+          const byDate = {};
+
+          mine.forEach(function (row) {
+            (byDate[row.date] = byDate[row.date] || []).push(row);
+          });
+
+          return Object.keys(byDate).sort().map(function (date) {
+            const day = parseYmd(date);
+            const list = dayList(ttData, day);
+            const before = list.map(function (item) {
+              return item.subject;
+            });
+            const after = before.slice();
+
+            byDate[date].forEach(function (row) {
+              if (row.op.from && row.op.from <= after.length) {
+                after[row.op.from - 1] = row.op.set !== undefined ? row.op.set : '';
+              }
+            });
+
+            byDate[date].forEach(function (row) {
+              if (row.op.to && row.op.to <= after.length) {
+                after[row.op.to - 1] = row.subjectName;
+              }
+            });
+
+            const diffs = [];
+
+            after.forEach(function (subject, index) {
+              if (subject !== before[index]) {
+                diffs.push({ p: index + 1, from: before[index], to: subject });
+              }
+            });
+
+            const tooFar = byDate[date].filter(function (row) {
+              return (row.op.to || 0) > after.length || (row.op.from || 0) > after.length;
+            });
+
+            return {
+              date: date,
+              subjects: after,
+              asDay: swapDayOf(ttData, day),
+              diffs: diffs,
+              rows: byDate[date],
+              tooFar: tooFar
+            };
+          });
+        }
+
+        $('msgParse').onclick = function () {
+          const preview = $('msgPreview');
+          preview.textContent = '';
+          msgPlan = [];
+          note('msgMsg');
+
+          if (!ttData) {
+            return;
+          }
+
+          const result = parseMessage($('msgText').value, $('dayDate').value);
+
+          if (!result.rows.length) {
+            note(
+              'msgMsg',
+              '변경 줄을 찾지 못했습니다. 교사 이름 뒤에 (번호)가 있는 메시지를 그대로 붙여 넣으세요.',
+              'err'
+            );
+            return;
+          }
+
+          msgPlan = buildPlan(result.mine);
+
+          const summary = el(
+            'div',
+            'meta',
+            '전체 ' + result.rows.length + '줄 중 ' + cls + ' ' + result.mine.length + '줄 반영 예정' +
+              (result.others.length ? ' · 다른 반·선택과목 ' + result.others.length + '줄 제외' : '') +
+              (result.unknown.length ? ' · 해석 못 한 줄 ' + result.unknown.length + '개' : '')
+          );
+          preview.appendChild(summary);
+
+          msgPlan.forEach(function (plan) {
+            const box = el('div', 'msg-plan');
+            box.appendChild(el('b', '', fmtDay(parseYmd(plan.date))));
+
+            if (!plan.diffs.length) {
+              box.appendChild(el('div', 'meta', '바뀌는 교시가 없습니다(이미 반영됨).'));
+            }
+
+            plan.diffs.forEach(function (diff) {
+              box.appendChild(
+                el('div', 'msg-diff', diff.p + '교시  ' + (diff.from || '없음') + '  →  ' + (diff.to || '없음'))
+              );
+            });
+
+            plan.rows.forEach(function (row) {
+              box.appendChild(
+                el('div', 'meta', '· ' + row.teacher + ' / ' + row.subject + ' / ' + row.room + ' / ' + row.change)
+              );
+            });
+
+            plan.tooFar.forEach(function (row) {
+              box.appendChild(
+                el('div', 'teacher-msg err', '교시 수보다 큰 교시가 있어 반영하지 못합니다: ' + row.change)
+              );
+            });
+
+            preview.appendChild(box);
+          });
+
+          result.unknown.forEach(function (row) {
+            preview.appendChild(
+              el(
+                'div',
+                'teacher-msg err',
+                '직접 확인 필요: ' + row.subject + ' / ' + row.change +
+                  (row.date ? '' : ' (날짜 없음: 위에서 날짜를 고르세요)')
+              )
+            );
+          });
+
+          const count = msgPlan.filter(function (plan) {
+            return plan.diffs.length;
+          }).length;
+
+          if (count) {
+            const button = el('button', 'primary', count + '개 날짜에 반영(저장)');
+            button.type = 'button';
+            button.id = 'msgApply';
+            button.onclick = applyMsgPlan;
+            preview.appendChild(button);
+          } else if (!result.mine.length) {
+            note('msgMsg', cls + ' 과목 줄이 없습니다. 반영할 것이 없어요.');
+          }
+        };
+
+        async function applyMsgPlan() {
+          const button = $('msgApply');
+          const targetClass = cls;
+          const version = sessionVersion;
+          const plans = msgPlan.filter(function (plan) {
+            return plan.diffs.length;
+          });
+          let done = 0;
+
+          button.disabled = true;
+          note('msgMsg', '저장 중…');
+
+          try {
+            for (const plan of plans) {
+              const result = await teacherApi(
+                { action: 'ttSaveDay', date: plan.date, subjects: plan.subjects, asDay: plan.asDay },
+                targetClass
+              );
+
+              if (version !== sessionVersion || targetClass !== cls) {
+                return;
+              }
+
+              if (!result.ok) {
+                note('msgMsg', fmtDay(parseYmd(plan.date)) + ' 저장 실패: ' + (result.error || ''), 'err');
+                break;
+              }
+
+              ttData = result.tt;
+              done += 1;
+            }
+
+            if (done) {
+              $('dayDate').value = plans[done - 1].date;
+              renderDay();
+              renderChangeList();
+            }
+
+            if (done === plans.length) {
+              note('msgMsg', done + '개 날짜에 반영했습니다. 아래 ‘예정된 변경’에서 확인하세요.', 'ok');
+              $('msgPreview').textContent = '';
+              msgPlan = [];
+            }
+          } catch (error) {
+            note('msgMsg', '저장 결과를 확인하지 못했습니다. 예정된 변경을 확인하세요.', 'err');
+          } finally {
+            if ($('msgApply')) {
+              $('msgApply').disabled = false;
+            }
+          }
+        }
 
         $('periodAdd').onclick = function () {
           const last = periodDraft[periodDraft.length - 1];
