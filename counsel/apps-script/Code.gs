@@ -1,35 +1,54 @@
 /**
- * 학급 상담 예약 v3.0 - Apps Script(데이터 서버) + GitHub Pages(화면) + Notion
+ * 학급 상담 예약 v4.0 (학생 + 학부모) - Apps Script(데이터 서버) + GitHub Pages(화면) + Notion
  *
  * 화면은 GitHub Pages(HS-Hey 저장소의 counsel 폴더)에 있고, 이 스크립트는 데이터만 주고받습니다.
- * 그래서 구글 계정이 여러 개 로그인된 브라우저에서도 열립니다.
+ *  - 학생 상담: 선착순으로 시간 1개 예약 → 즉시 확정
+ *  - 학부모 상담: 희망 시간을 여러 개 신청 → 교사가 관리자 화면에서 1개로 확정
+ *  - 모든 신청은 노션 '상담 신청' DB에 자동 기록됩니다(구분: 학생/학부모).
  *
- * [설치 / 업그레이드]
- * 1) 이 파일을 붙여넣습니다. (Apps Script의 Index 파일은 더 이상 쓰지 않으니 삭제해도 됩니다.)
- * 2) 처음이면 setupProject(), setupNotion()을 1회 실행합니다. (이미 했다면 생략)
- * 3) 배포 > 배포 관리 > 수정 > 새 버전. 액세스 권한은 '모든 사용자'여야 합니다.
+ * [v3 → v4 업그레이드]
+ * 1) 이 파일을 붙여넣고 저장합니다.
+ * 2) setupProject()를 1회 실행합니다. (시트에 '구분'·학부모 열과 학부모 설정이 추가됩니다. 기존 데이터·비밀번호 유지)
+ * 3) 배포 > 배포 관리 > 수정 > 새 버전. 액세스 권한은 '모든 사용자'.
  *
- * [노션에 넣는 주소]
- *   교사용 버튼(메인 페이지) : https://jaesik-219.github.io/HS-Hey/counsel/?mode=launcher
- *   학생 신청 화면            : https://jaesik-219.github.io/HS-Hey/counsel/
+ * [주소]
+ *   교사용 버튼(노션 메인) : https://jaesik-219.github.io/HS-Hey/counsel/?mode=launcher
+ *   학생 신청              : https://jaesik-219.github.io/HS-Hey/counsel/
+ *   학부모 신청            : https://jaesik-219.github.io/HS-Hey/counsel/?for=parent
  *
  * [스크립트 속성] NOTION_TOKEN, NOTION_DATA_SOURCE_ID, NOTION_STUDENT_DS_ID(선택)
  */
 const TZ = 'Asia/Seoul';
 const TABS = { slots:'시간표', bookings:'예약명단', settings:'설정' };
 const HEADERS = {
-  slots: ['슬롯ID','상담 날짜','시작시간','종료시간','상태','예약ID'],
-  bookings: ['예약ID','학번','이름','상담 날짜','시작시간','슬롯ID','상태','신청시각','종료시간','상담 주제','하고 싶은 이야기','노션 상태','노션 페이지ID'],
+  slots: ['슬롯ID','상담 날짜','시작시간','종료시간','상태','예약ID','구분'],
+  bookings: ['예약ID','학번','이름','상담 날짜','시작시간','슬롯ID','상태','신청시각','종료시간','상담 주제','하고 싶은 이야기','노션 상태','노션 페이지ID',
+             '구분','학부모 성함','학부모 연락처','상담 방식','희망 슬롯ID','희망 시간'],
   settings: ['항목','값']
 };
+// 시간표 열 번호(0부터)
+const S = { id:0, date:1, start:2, end:3, status:4, booking:5, kind:6 };
 // 예약명단 열 번호(0부터)
-const B = { id:0, sid:1, name:2, date:3, start:4, slot:5, status:6, created:7, end:8, topic:9, memo:10, nst:11, npage:12 };
+const B = { id:0, sid:1, name:2, date:3, start:4, slot:5, status:6, created:7, end:8, topic:9, memo:10, nst:11, npage:12,
+            kind:13, pname:14, phone:15, method:16, prefIds:17, prefText:18 };
+const NCOL = HEADERS.bookings.length;
 const TOPICS = ['학업','진로·진학','교우관계','생활','기타'];
+const METHODS = ['대면','유선','대면 및 유선'];
+const MAX_PREFS = 6;
+const KINDS = ['student','parent'];
+const KIND_LABEL = { student:'학생', parent:'학부모' };
+// 설정 항목(학부모는 앞에 p_)
+const SETTING_KEYS = ['title','notice','location','openAt','closeAt'];
+const SETTING_DEFAULTS = {
+  student:{ title:'우리 반 상담 예약', notice:'상담 시간 5분 전까지 도착해 주세요.', location:'교실 또는 상담실' },
+  parent:{ title:'학부모 상담 신청', notice:'가능한 시간을 모두 골라 주세요. 담임교사가 확인 후 상담 시간을 확정해 안내드립니다.', location:'2학년 5반 교실 또는 유선' }
+};
 
-// 노션 '학생 상담 신청' 데이터베이스 속성 이름 (노션과 똑같아야 합니다)
+// 노션 '상담 신청' 데이터베이스 속성 이름 (노션과 똑같아야 합니다)
 const NP = {
   title:'이름', sid:'학번', student:'학생', when:'상담 일시', topic:'상담 주제',
-  memo:'하고 싶은 이야기', status:'상태', created:'신청 시각', bookingId:'예약ID'
+  memo:'하고 싶은 이야기', status:'상태', created:'신청 시각', bookingId:'예약ID',
+  kind:'구분', pname:'학부모 성함', phone:'학부모 연락처', method:'상담 방식', prefs:'희망 시간'
 };
 const NOTION_VERSION = '2025-09-03';
 // 학생 명렬표에서 담임반 학생만 찾기 (교과반에도 같은 학번으로 들어 있는 학생이 있어 학급으로 구분)
@@ -48,20 +67,18 @@ function setupProject() {
     sh.getRange(1,1,1,n).setValues([HEADERS[key]]);
     sh.setFrozenRows(1);
     sh.getRange(1,1,1,n).setFontWeight('bold').setBackground('#24252a').setFontColor('#ffffff');
-    if (key === 'slots') sh.getRange('A:F').setNumberFormat('@');
-    if (key === 'bookings') sh.getRange('A:M').setNumberFormat('@');
+    if (key === 'slots') sh.getRange('A:G').setNumberFormat('@');
+    if (key === 'bookings') sh.getRange('A:S').setNumberFormat('@');
     sh.autoResizeColumns(1,n);
   });
-  const sh = sheet_('settings');
-  if (sh.getLastRow() === 1) {
-    sh.getRange(2,1,5,2).setValues([
-      ['title','우리 반 상담 예약'],
-      ['notice','상담 시간 5분 전까지 도착해 주세요.'],
-      ['location','교실 또는 상담실'],
-      ['openAt',''],
-      ['closeAt','']
-    ]);
-  }
+  // 설정 기본값 채우기(없는 항목만)
+  const cur = settings_();
+  const add = {};
+  KINDS.forEach(kind => SETTING_KEYS.forEach(k => {
+    const key = skey_(kind,k);
+    if (!(key in cur)) add[key] = SETTING_DEFAULTS[kind][k] || '';
+  }));
+  if (Object.keys(add).length) writeSettings_(add);
   const props = PropertiesService.getScriptProperties();
   if (!props.getProperty('ADMIN_SALT')) {
     const pin = createPin_();
@@ -147,10 +164,10 @@ function changeAdminPassword(token, currentPassword, newPassword) {
 
 // 화면에서 부를 수 있는 함수 목록. 여기에 없는 함수는 호출할 수 없습니다.
 const API = {
-  publicData: publicData, reserve: reserve,
+  publicData: publicData, reserve: reserve, requestParent: requestParent,
   adminLogin: adminLogin, adminLogout: adminLogout, changeAdminPassword: changeAdminPassword,
   adminData: adminData, saveSettings: saveSettings, addSlots: addSlots, deleteSlot: deleteSlot,
-  cancelBooking: cancelBooking, exportExcel: exportExcel, adminSyncNotion: adminSyncNotion
+  cancelBooking: cancelBooking, confirmParent: confirmParent, exportExcel: exportExcel, adminSyncNotion: adminSyncNotion
 };
 
 function json_(o) {
@@ -173,6 +190,8 @@ function doPost(e) {
   }
 }
 
+/* ======================= 시트 공통 ======================= */
+
 function ss_() {
   const id = PropertiesService.getScriptProperties().getProperty('SPREADSHEET_ID');
   if (!id) throw new Error('관리자가 setupProject()를 먼저 실행해야 합니다.');
@@ -186,9 +205,29 @@ function data_(key) {
 }
 function settings_() {
   const result = {};
-  data_('settings').forEach(r=>result[r[0]]=r[1]);
+  data_('settings').forEach(r=>{ if (r[0]) result[r[0]]=r[1]; });
   return result;
 }
+function writeSettings_(obj) {
+  const sh = sheet_('settings');
+  const rows = data_('settings');
+  Object.keys(obj).forEach(k => {
+    const i = rows.findIndex(r=>r[0]===k);
+    if (i>=0) { sh.getRange(i+2,2).setValue(obj[k]); rows[i][1]=obj[k]; }
+    else { sh.appendRow([k,obj[k]]); rows.push([k,obj[k]]); }
+  });
+  SpreadsheetApp.flush();
+}
+function kind_(v) { return v === 'parent' ? 'parent' : 'student'; }
+function skey_(kind,k) { return kind === 'parent' ? 'p_'+k : k; }
+function kindSettings_(all, kind) {
+  const o = {};
+  SETTING_KEYS.forEach(k => o[k] = all[skey_(kind,k)] || '');
+  if (!o.title) o.title = SETTING_DEFAULTS[kind].title;
+  return o;
+}
+function slotKind_(r) { return kind_(r[S.kind]); }
+function bookingKind_(r) { return kind_(r[B.kind]); }
 function now_() { return Utilities.formatDate(new Date(),TZ,'yyyy-MM-dd HH:mm'); }
 function state_(s) {
   const now=now_();
@@ -197,16 +236,28 @@ function state_(s) {
   if (now >= s.closeAt) return 'CLOSED';
   return 'OPEN';
 }
-function publicData() {
-  const s=settings_();
-  const slots=data_('slots').map(r=>({id:r[0],date:r[1],start:r[2],end:r[3],available:r[4]==='OPEN'}));
-  return { settings:{title:s.title||'우리 반 상담 예약',notice:s.notice||'',location:s.location||'',openAt:s.openAt||'',closeAt:s.closeAt||''},
-           status:state_(s), serverNow:now_(), slots:slots, topics:TOPICS };
-}
 function safeText_(s,max) { return String(s==null?'':s).trim().slice(0,max); }
+function safeCell_(s) { const v=String(s||'');return /^[=+@\-]/.test(v)?"'"+v:v; }
 function validateDate_(d) { return /^\d{4}-\d{2}-\d{2}$/.test(d) && !isNaN(new Date(d+'T12:00:00').getTime()); }
 function validateTime_(t) { return /^([01]\d|2[0-3]):[0-5]\d$/.test(t); }
 function validateDateTime_(v) { return /^\d{4}-\d{2}-\d{2} ([01]\d|2[0-3]):[0-5]\d$/.test(v) && validateDate_(v.slice(0,10)); }
+function slotLabel_(s) {
+  const d=new Date(s[S.date]+'T12:00:00');
+  const wd=['일','월','화','수','목','금','토'][d.getDay()];
+  return (d.getMonth()+1)+'/'+d.getDate()+'('+wd+') '+s[S.start]+'~'+s[S.end];
+}
+function emptyRow_() { return new Array(NCOL).fill(''); }
+
+/* ======================= 학생·학부모 공개 화면 ======================= */
+
+function publicData(kind) {
+  kind = kind_(kind);
+  const s = kindSettings_(settings_(), kind);
+  const slots = data_('slots').filter(r=>slotKind_(r)===kind)
+    .map(r=>({id:r[S.id],date:r[S.date],start:r[S.start],end:r[S.end],available:r[S.status]==='OPEN'}));
+  return { kind:kind, settings:{title:s.title,notice:s.notice,location:s.location,openAt:s.openAt,closeAt:s.closeAt},
+           status:state_(s), serverNow:now_(), slots:slots, topics:TOPICS, methods:METHODS, maxPrefs:MAX_PREFS };
+}
 
 function reserve(payload) {
   const id = safeText_(payload && payload.studentId,20);
@@ -222,23 +273,26 @@ function reserve(payload) {
   if (!lock.tryLock(20000)) throw new Error('신청자가 많습니다. 잠시 후 다시 시도해 주세요.');
   let claimed, result;
   try {
-    const s = settings_();
+    const s = kindSettings_(settings_(),'student');
     if (state_(s) !== 'OPEN') throw new Error('현재 상담 예약 접수 시간이 아닙니다.');
     const bookings = data_('bookings');
-    if (bookings.some(r=>r[B.sid]===id && r[B.status]==='CONFIRMED')) throw new Error('이 학번으로 이미 예약이 완료되었습니다. 변경이 필요하면 선생님께 문의하세요.');
+    if (bookings.some(r=>bookingKind_(r)==='student' && r[B.sid]===id && r[B.status]==='CONFIRMED'))
+      throw new Error('이 학번으로 이미 예약이 완료되었습니다. 변경이 필요하면 선생님께 문의하세요.');
     const slots = data_('slots');
-    const ix = slots.findIndex(r=>r[0]===slotId);
+    const ix = slots.findIndex(r=>r[S.id]===slotId && slotKind_(r)==='student');
     if (ix === -1) throw new Error('선택한 상담 시간을 찾지 못했습니다.');
     const row=slots[ix];
-    if (row[4] !== 'OPEN') throw new Error('이미 다른 학생이 예약한 시간입니다. 다른 시간을 선택해 주세요.');
-    if (row[1]+' '+row[2] <= now_()) throw new Error('이미 지난 상담 시간은 예약할 수 없습니다.');
+    if (row[S.status] !== 'OPEN') throw new Error('이미 다른 학생이 예약한 시간입니다. 다른 시간을 선택해 주세요.');
+    if (row[S.date]+' '+row[S.start] <= now_()) throw new Error('이미 지난 상담 시간은 예약할 수 없습니다.');
     const reservationId=Utilities.getUuid();
     const bookingsSh=sheet_('bookings'), slotsSh=sheet_('slots');
-    // 노션 전송은 잠금 밖에서 하되, 이 예약은 지금 이 요청이 전송하도록 미리 'SYNCING'으로 표시합니다.
-    const newRow=[reservationId,id,name,row[1],row[2],slotId,'CONFIRMED',now_(),row[3],topic,safeCell_(memo),'SYNCING@'+Date.now(),''];
+    const newRow=emptyRow_();
+    newRow[B.id]=reservationId; newRow[B.sid]=id; newRow[B.name]=name; newRow[B.date]=row[S.date]; newRow[B.start]=row[S.start];
+    newRow[B.slot]=slotId; newRow[B.status]='CONFIRMED'; newRow[B.created]=now_(); newRow[B.end]=row[S.end];
+    newRow[B.topic]=topic; newRow[B.memo]=safeCell_(memo); newRow[B.nst]='SYNCING@'+Date.now(); newRow[B.kind]='student';
     bookingsSh.appendRow(newRow);
     try {
-      slotsSh.getRange(ix+2,5,1,2).setValues([['BOOKED',reservationId]]);
+      slotsSh.getRange(ix+2,S.status+1,1,2).setValues([['BOOKED',reservationId]]);
       SpreadsheetApp.flush();
     } catch(err) {
       const bRow=bookingsSh.getLastRow();
@@ -246,24 +300,85 @@ function reserve(payload) {
       throw err;
     }
     claimed = { index:bookings.length, row:newRow };
-    result = {ok:true,date:row[1],start:row[2],name:name};
+    result = {ok:true,date:row[S.date],start:row[S.start],name:name};
   } finally { lock.releaseLock(); }
-  // 학생 응답과 무관하게 노션 기록 시도(실패하면 5분 트리거가 다시 보냅니다)
   if (notionReady_()) { try { syncOne_(claimed); } catch(e) { console.warn(e); } }
   return result;
 }
 
+/** 학부모: 희망 시간을 여러 개 골라 신청(교사가 나중에 1개로 확정) */
+function requestParent(payload) {
+  const sid = safeText_(payload && payload.studentId,20);
+  const child = safeText_(payload && payload.childName,30);
+  const pname = safeText_(payload && payload.parentName,30);
+  let phone = safeText_(payload && payload.phone,20).replace(/[^\d]/g,'');
+  const method = safeText_(payload && payload.method,20);
+  const memo = safeText_(payload && payload.memo,1000);
+  const ids = Array.isArray(payload && payload.slotIds) ? payload.slotIds.map(x=>safeText_(x,80)).filter(Boolean) : [];
+  if (!/^\d{4,12}$/.test(sid)) throw new Error('자녀 학번은 숫자 4~12자리로 입력해 주세요.');
+  if (!/^[가-힣a-zA-Z\s]{2,30}$/.test(child)) throw new Error('자녀 이름을 정확히 입력해 주세요.');
+  if (!/^[가-힣a-zA-Z\s]{2,30}$/.test(pname)) throw new Error('보호자 성함을 정확히 입력해 주세요.');
+  if (!/^01[016789]\d{7,8}$/.test(phone)) throw new Error('연락처를 010-0000-0000 형식으로 입력해 주세요.');
+  phone = phone.replace(/^(\d{3})(\d{3,4})(\d{4})$/,'$1-$2-$3');
+  if (!METHODS.includes(method)) throw new Error('상담 방식을 선택해 주세요.');
+  if (!memo) throw new Error('상담하고 싶은 내용을 적어 주세요.');
+  const uniq = ids.filter((x,i)=>ids.indexOf(x)===i);
+  if (!uniq.length) throw new Error('가능한 상담 시간을 1개 이상 골라 주세요.');
+  if (uniq.length > MAX_PREFS) throw new Error('희망 시간은 최대 '+MAX_PREFS+'개까지 고를 수 있습니다.');
+  // 자녀 확인(학생 명렬표에 학번·이름이 있는지). 명렬표는 서버에서만 조회하고 화면에는 보내지 않습니다.
+  if (notionCfg_().studentDs) {
+    const stu = studentLookup_(sid, child);
+    if (stu.error) throw new Error('지금은 학생 정보를 확인할 수 없습니다. 잠시 후 다시 시도해 주세요.');
+    if (!stu.id) throw new Error('자녀 학번과 이름을 다시 확인해 주세요. 계속 안 되면 담임교사에게 문의해 주세요.');
+  }
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) throw new Error('신청자가 많습니다. 잠시 후 다시 시도해 주세요.');
+  let claimed, result;
+  try {
+    const s = kindSettings_(settings_(),'parent');
+    if (state_(s) !== 'OPEN') throw new Error('현재 학부모 상담 신청 기간이 아닙니다.');
+    const bookings = data_('bookings');
+    if (bookings.some(r=>bookingKind_(r)==='parent' && r[B.sid]===sid && (r[B.status]==='REQUESTED'||r[B.status]==='CONFIRMED')))
+      throw new Error('이미 접수된 신청이 있습니다. 변경은 담임교사에게 문의해 주세요.');
+    const slots = data_('slots'), now = now_();
+    const chosen = uniq.map(id=>{
+      const r = slots.find(x=>x[S.id]===id && slotKind_(x)==='parent');
+      if (!r) throw new Error('선택한 시간 중 없어진 시간이 있습니다. 새로고침 후 다시 골라 주세요.');
+      if (r[S.status]!=='OPEN') throw new Error(slotLabel_(r)+'은(는) 이미 마감되었습니다. 다른 시간을 골라 주세요.');
+      if (r[S.date]+' '+r[S.start] <= now) throw new Error(slotLabel_(r)+'은(는) 지난 시간입니다.');
+      return r;
+    }).sort((a,b)=>(a[S.date]+a[S.start]).localeCompare(b[S.date]+b[S.start]));
+    const row = emptyRow_();
+    row[B.id]=Utilities.getUuid(); row[B.sid]=sid; row[B.name]=child; row[B.status]='REQUESTED'; row[B.created]=now;
+    row[B.memo]=safeCell_(memo); row[B.nst]='SYNCING@'+Date.now(); row[B.kind]='parent';
+    row[B.pname]=pname; row[B.phone]=phone; row[B.method]=method;
+    row[B.prefIds]=chosen.map(r=>r[S.id]).join(','); row[B.prefText]=chosen.map(slotLabel_).join('\n');
+    sheet_('bookings').appendRow(row);
+    SpreadsheetApp.flush();
+    claimed = { index:bookings.length, row:row };
+    result = { ok:true, childName:child, count:chosen.length };
+  } finally { lock.releaseLock(); }
+  if (notionReady_()) { try { syncOne_(claimed); } catch(e) { console.warn(e); } }
+  return result;
+}
+
+/* ======================= 관리자 ======================= */
+
 function adminData(token) {
   requireAdmin_(token);
-  const s=settings_();
-  const slots=data_('slots').map(r=>({id:r[0],date:r[1],start:r[2],end:r[3],status:r[4],bookingId:r[5]}));
-  const rows=data_('bookings');
-  const bookings=rows.map(r=>({id:r[B.id],studentId:r[B.sid],name:r[B.name],date:r[B.date],start:r[B.start],slotId:r[B.slot],
-    status:r[B.status],created:r[B.created],topic:r[B.topic],memo:r[B.memo],notion:notionLabel_(r),
-    notionError:(r[B.nst]||'').indexOf('ERROR')===0?r[B.nst].replace(/^ERROR:\s*/,''):''}));
+  const all = settings_();
+  const slots = data_('slots').map(r=>({id:r[S.id],date:r[S.date],start:r[S.start],end:r[S.end],status:r[S.status],bookingId:r[S.booking],kind:slotKind_(r)}));
+  const rows = data_('bookings');
+  const bookings = rows.map(r=>({id:r[B.id],kind:bookingKind_(r),studentId:r[B.sid],name:r[B.name],date:r[B.date],start:r[B.start],end:r[B.end],slotId:r[B.slot],
+    status:r[B.status],created:r[B.created],topic:r[B.topic],memo:r[B.memo],
+    parentName:r[B.pname],phone:r[B.phone],method:r[B.method],
+    prefs:(r[B.prefIds]||'').split(',').filter(Boolean),
+    notion:notionLabel_(r), notionError:(r[B.nst]||'').indexOf('ERROR')===0?r[B.nst].replace(/^ERROR:\s*/,''):''}));
   const count=k=>bookings.filter(b=>b.notion===k).length;
-  return {settings:s,slots:slots,bookings:bookings,status:state_(s),
-    notion:{ready:notionReady_(),done:count('done'),pending:count('pending'),error:count('error')}};
+  const out = { slots:slots, bookings:bookings, settings:{}, status:{},
+    notion:{ready:notionReady_(),done:count('done'),pending:count('pending'),error:count('error')} };
+  KINDS.forEach(k=>{ out.settings[k]=kindSettings_(all,k); out.status[k]=state_(out.settings[k]); });
+  return out;
 }
 function notionLabel_(r) {
   const st=r[B.nst]||'';
@@ -271,40 +386,44 @@ function notionLabel_(r) {
   if (st.indexOf('ERROR')===0) return 'error';
   return 'pending';
 }
-function saveSettings(token, form) {
+function saveSettings(token, form, kind) {
   requireAdmin_(token);
+  kind = kind_(kind);
   const values = {
-    title:safeText_(form.title,60)||'우리 반 상담 예약',
+    title:safeText_(form.title,60)||SETTING_DEFAULTS[kind].title,
     notice:safeText_(form.notice,2000),
     location:safeText_(form.location,100),
     openAt:safeText_(form.openAt,16).replace('T',' '),
     closeAt:safeText_(form.closeAt,16).replace('T',' ')
   };
   if (!validateDateTime_(values.openAt)||!validateDateTime_(values.closeAt) || values.openAt>=values.closeAt)
-    throw new Error('예약 오픈·마감 날짜와 시간을 정확히 입력하세요.');
+    throw new Error('신청 오픈·마감 날짜와 시간을 정확히 입력하세요.');
+  const out = {};
+  Object.keys(values).forEach(k=>out[skey_(kind,k)]=values[k]);
   const lock=LockService.getScriptLock(); lock.waitLock(15000);
-  try { sheet_('settings').getRange(2,1,5,2).setValues(Object.keys(values).map(k=>[k,values[k]])); SpreadsheetApp.flush(); }
-  finally { lock.releaseLock(); }
+  try { writeSettings_(out); } finally { lock.releaseLock(); }
   return {ok:true};
 }
 function minutes_(s){const p=s.split(':').map(Number);return p[0]*60+p[1];}
 function hhmm_(n){return String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');}
 function addSlots(token,form) {
   requireAdmin_(token);
+  const kind=kind_(form.kind);
   const date=safeText_(form.date,10),start=safeText_(form.start,5),end=safeText_(form.end,5),duration=Number(form.duration);
   if(!validateDate_(date)||!validateTime_(start)||!validateTime_(end))throw new Error('날짜와 시간을 확인하세요.');
   if(![10,15,20,30,40,60].includes(duration))throw new Error('상담 간격이 올바르지 않습니다.');
   if(minutes_(end)<=minutes_(start))throw new Error('종료 시간이 시작 시간보다 늦어야 합니다.');
   const lock=LockService.getScriptLock();lock.waitLock(15000);
   try {
-    const existing=new Set(data_('slots').map(r=>r[1]+' '+r[2]));
+    // 학생·학부모 상담이 같은 시각에 겹치지 않도록 전체 시간표 기준으로 중복을 막습니다.
+    const existing=new Set(data_('slots').map(r=>r[S.date]+' '+r[S.start]));
     const rows=[];
     for(let m=minutes_(start);m+duration<=minutes_(end);m+=duration){
       const time=hhmm_(m),key=date+' '+time;
-      if(!existing.has(key)){rows.push([Utilities.getUuid(),date,time,hhmm_(m+duration),'OPEN','']);existing.add(key);}
+      if(!existing.has(key)){rows.push([Utilities.getUuid(),date,time,hhmm_(m+duration),'OPEN','',kind]);existing.add(key);}
     }
-    if(!rows.length)throw new Error('추가할 시간이 없습니다. 기존 시간과 중복되거나 간격이 맞지 않습니다.');
-    const sh=sheet_('slots');sh.getRange(sh.getLastRow()+1,1,rows.length,6).setValues(rows);
+    if(!rows.length)throw new Error('추가할 시간이 없습니다. 기존 시간(학생·학부모 포함)과 겹치거나 간격이 맞지 않습니다.');
+    const sh=sheet_('slots');sh.getRange(sh.getLastRow()+1,1,rows.length,HEADERS.slots.length).setValues(rows);
     SpreadsheetApp.flush();return {created:rows.length};
   }finally{lock.releaseLock();}
 }
@@ -312,45 +431,80 @@ function deleteSlot(token,slotId) {
   requireAdmin_(token);
   const lock=LockService.getScriptLock();lock.waitLock(15000);
   try {
-    const slots=data_('slots');const i=slots.findIndex(r=>r[0]===slotId);
+    const slots=data_('slots');const i=slots.findIndex(r=>r[S.id]===slotId);
     if(i<0)throw new Error('시간을 찾지 못했습니다.');
-    if(slots[i][4]!=='OPEN')throw new Error('예약된 시간은 삭제할 수 없습니다. 먼저 예약을 취소하세요.');
+    if(slots[i][S.status]!=='OPEN')throw new Error('예약된 시간은 삭제할 수 없습니다. 먼저 예약을 취소하세요.');
+    if(slotKind_(slots[i])==='parent' && data_('bookings').some(r=>r[B.status]==='REQUESTED' && (r[B.prefIds]||'').split(',').includes(slotId)))
+      throw new Error('학부모가 희망 시간으로 고른 시간입니다. 해당 신청을 먼저 확정하거나 취소하세요.');
     sheet_('slots').deleteRow(i+2);return {ok:true};
   }finally{lock.releaseLock();}
 }
+/** 예약 취소(학생 예약, 학부모 신청·확정 모두) */
 function cancelBooking(token,bookingId) {
   requireAdmin_(token);
   const lock=LockService.getScriptLock();lock.waitLock(15000);
   try {
     const bookings=data_('bookings');const i=bookings.findIndex(r=>r[B.id]===bookingId);
-    if(i<0 || bookings[i][B.status]!=='CONFIRMED')throw new Error('취소할 예약을 찾지 못했습니다.');
-    const slots=data_('slots');const j=slots.findIndex(r=>r[0]===bookings[i][B.slot]);
+    if(i<0 || (bookings[i][B.status]!=='CONFIRMED' && bookings[i][B.status]!=='REQUESTED'))throw new Error('취소할 예약을 찾지 못했습니다.');
     const sh=sheet_('bookings');
     sh.getRange(i+2,B.status+1).setValue('CANCELLED');
-    // 전송 중인 건은 그 전송이 끝나며 상태 변화를 감지해 다시 보내므로 건드리지 않습니다.
-    if((bookings[i][B.nst]||'').indexOf('SYNCING@')!==0) sh.getRange(i+2,B.nst+1).setValue('PENDING');
-    if(j>=0 && slots[j][5]===bookingId)sheet_('slots').getRange(j+2,5,1,2).setValues([['OPEN','']]);
+    markPending_(sh,i,bookings[i]);
+    if (bookings[i][B.slot]) {
+      const slots=data_('slots');const j=slots.findIndex(r=>r[S.id]===bookings[i][B.slot]);
+      if(j>=0 && slots[j][S.booking]===bookingId)sheet_('slots').getRange(j+2,S.status+1,1,2).setValues([['OPEN','']]);
+    }
     SpreadsheetApp.flush();
   }finally{lock.releaseLock();}
   if (notionReady_()) { try { claimForSync_([bookingId],1).forEach(syncOne_); } catch(e) { console.warn(e); } }
   return {ok:true};
 }
-function safeCell_(s) { const v=String(s||'');return /^[=+@\-]/.test(v)?"'"+v:v; }
-function exportExcel(token) {
+/** 학부모 신청을 희망 시간 중 하나로 확정 */
+function confirmParent(token, bookingId, slotId) {
   requireAdmin_(token);
-  const rows=data_('bookings').filter(r=>r[B.status]==='CONFIRMED')
-    .map(r=>[safeCell_(r[B.sid]),safeCell_(r[B.name]),safeCell_(r[B.date]),safeCell_(r[B.start]),safeCell_(r[B.topic])]);
-  rows.sort((a,b)=>(a[2]+' '+a[3]).localeCompare(b[2]+' '+b[3]));
-  const name='상담예약명단_'+Utilities.formatDate(new Date(),TZ,'yyyyMMdd_HHmm');
+  const lock=LockService.getScriptLock();lock.waitLock(15000);
+  try {
+    const bookings=data_('bookings');const i=bookings.findIndex(r=>r[B.id]===bookingId);
+    if(i<0 || bookingKind_(bookings[i])!=='parent' || bookings[i][B.status]!=='REQUESTED')throw new Error('확정할 학부모 신청을 찾지 못했습니다.');
+    if(!(bookings[i][B.prefIds]||'').split(',').includes(slotId))throw new Error('학부모가 고른 희망 시간이 아닙니다.');
+    const slots=data_('slots');const j=slots.findIndex(r=>r[S.id]===slotId);
+    if(j<0)throw new Error('그 시간이 시간표에서 삭제되었습니다.');
+    if(slots[j][S.status]!=='OPEN')throw new Error('그 시간은 이미 다른 상담으로 확정되었습니다.');
+    const s=slots[j], sh=sheet_('bookings');
+    sheet_('slots').getRange(j+2,S.status+1,1,2).setValues([['BOOKED',bookingId]]);
+    sh.getRange(i+2,B.date+1,1,6).setValues([[s[S.date],s[S.start],slotId,'CONFIRMED',bookings[i][B.created],s[S.end]]]);
+    markPending_(sh,i,bookings[i]);
+    SpreadsheetApp.flush();
+  }finally{lock.releaseLock();}
+  if (notionReady_()) { try { claimForSync_([bookingId],1).forEach(syncOne_); } catch(e) { console.warn(e); } }
+  return {ok:true};
+}
+function markPending_(sh,i,r) {
+  // 전송 중인 건은 그 전송이 끝나며 상태 변화를 감지해 다시 보내므로 건드리지 않습니다.
+  if((r[B.nst]||'').indexOf('SYNCING@')!==0) sh.getRange(i+2,B.nst+1).setValue('PENDING');
+}
+function exportExcel(token, kind) {
+  requireAdmin_(token);
+  kind = kind_(kind);
+  const rows=data_('bookings').filter(r=>bookingKind_(r)===kind && r[B.status]!=='CANCELLED');
+  let head, body;
+  if (kind==='student') {
+    head=['학번','이름','상담 날짜','시작시간','상담 주제'];
+    body=rows.filter(r=>r[B.status]==='CONFIRMED').map(r=>[r[B.sid],r[B.name],r[B.date],r[B.start],r[B.topic]]);
+  } else {
+    head=['자녀 학번','자녀 이름','보호자 성함','연락처','상담 방식','상태','확정 날짜','확정 시간','희망 시간'];
+    body=rows.map(r=>[r[B.sid],r[B.name],r[B.pname],r[B.phone],r[B.method],r[B.status]==='CONFIRMED'?'확정':'확정 대기',r[B.date],r[B.start],(r[B.prefText]||'').replace(/\n/g,', ')]);
+  }
+  body=body.map(r=>r.map(safeCell_)).sort((a,b)=>String(a[0]).localeCompare(String(b[0])));
+  const name=(kind==='student'?'학생':'학부모')+'상담명단_'+Utilities.formatDate(new Date(),TZ,'yyyyMMdd_HHmm');
   const file=SpreadsheetApp.create(name);
-  const sh=file.getSheets()[0];sh.setName('상담예약명단');
-  sh.getRange('A:E').setNumberFormat('@');
-  sh.getRange(1,1,1,5).setValues([['학번','이름','상담 날짜','시작시간','상담 주제']]);
-  if(rows.length)sh.getRange(2,1,rows.length,5).setValues(rows);
-  sh.getRange(1,1,1,5).setBackground('#24252a').setFontColor('#ffffff').setFontWeight('bold');
-  sh.setFrozenRows(1);sh.autoResizeColumns(1,5);
+  const sh=file.getSheets()[0];sh.setName(name.split('_')[0]);
+  sh.getRange(1,1,Math.max(body.length+1,2),head.length).setNumberFormat('@');
+  sh.getRange(1,1,1,head.length).setValues([head]);
+  if(body.length)sh.getRange(2,1,body.length,head.length).setValues(body);
+  sh.getRange(1,1,1,head.length).setBackground('#24252a').setFontColor('#ffffff').setFontWeight('bold');
+  sh.setFrozenRows(1);sh.autoResizeColumns(1,head.length);
   SpreadsheetApp.flush();
-  return {xlsxUrl:'https://docs.google.com/spreadsheets/d/'+file.getId()+'/export?format=xlsx',sheetUrl:file.getUrl(),count:rows.length};
+  return {xlsxUrl:'https://docs.google.com/spreadsheets/d/'+file.getId()+'/export?format=xlsx',sheetUrl:file.getUrl(),count:body.length};
 }
 
 /* ======================= 노션 연동 ======================= */
@@ -404,12 +558,12 @@ function isoKst_(text) {
 }
 const kst_ = (d,t) => isoKst_(d+' '+t);
 
-function findStudentPage_(sid, name) {
+/** 학생 명렬표에서 담임반 학생 찾기. {id:'', error:false} */
+function studentLookup_(sid, name) {
   const cfg=notionCfg_();
-  if (!cfg.studentDs) return '';
+  if (!cfg.studentDs || !cfg.token) return {id:'', error:false};
   const cache=CacheService.getScriptCache(), key='stu:'+STUDENT_CLASS+':'+sid+':'+name;
-  const hit=cache.get(key); if (hit!==null) return hit;
-  let id='';
+  const hit=cache.get(key); if (hit!==null) return {id:hit, error:false};
   try {
     const res=notionApi_('post','/data_sources/'+cfg.studentDs+'/query',
       {filter:{and:[
@@ -421,40 +575,64 @@ function findStudentPage_(sid, name) {
       const t=((p.properties||{})['이름']||{}).title||[];
       return t.map(x=>x.plain_text).join('').replace(/\s/g,'')===name.replace(/\s/g,'');
     });
-    if (pages.length===1) id=pages[0].id; // 학번과 이름이 모두 일치하는 한 명만 연결
+    const id = pages.length===1 ? pages[0].id : ''; // 학번과 이름이 모두 일치하는 한 명만 연결
     cache.put(key,id,21600);
-  } catch(e) { console.warn('학생 명렬표 조회 실패: '+e.message); }
-  return id;
+    return {id:id, error:false};
+  } catch(e) { console.warn('학생 명렬표 조회 실패: '+e.message); return {id:'', error:true}; }
 }
+function findStudentPage_(sid, name) { return studentLookup_(sid, name).id; }
 
-function notionCreate_(r) {
-  const cfg=notionCfg_();
+function whenProp_(r) {
+  if (!r[B.date] || !r[B.start]) return null;
   let end=r[B.end];
-  if (!end) { const s=data_('slots').find(x=>x[0]===r[B.slot]); end=s?s[3]:''; }
-  const props={};
-  props[NP.title]={title:rt_(r[B.name].replace(/^'/,''))};
-  props[NP.sid]={rich_text:rt_(r[B.sid])};
+  if (!end) { const s=data_('slots').find(x=>x[S.id]===r[B.slot]); end=s?s[S.end]:''; }
   const startIso=kst_(r[B.date],r[B.start]);
   if (!startIso) throw new Error('상담 날짜·시간 형식을 읽을 수 없습니다: '+r[B.date]+' '+r[B.start]);
   const endIso=end?kst_(r[B.date],end):'';
-  props[NP.when]={date:{start:startIso, end: endIso||null}};
+  return {date:{start:startIso, end: endIso||null}};
+}
+function notionStatus_(r) { return r[B.status]==='CANCELLED'?'취소':r[B.status]==='REQUESTED'?'신청':'예약'; }
+
+function notionCreate_(r) {
+  const cfg=notionCfg_();
+  const parent=bookingKind_(r)==='parent';
+  const child=r[B.name].replace(/^'/,'');
+  const props={};
+  props[NP.title]={title:rt_(parent ? child+' 학부모' : child)};
+  props[NP.kind]={select:{name:KIND_LABEL[bookingKind_(r)]}};
+  props[NP.sid]={rich_text:rt_(r[B.sid])};
+  const when=whenProp_(r); if (when) props[NP.when]=when;
   if (r[B.topic]) props[NP.topic]={select:{name:r[B.topic]}};
   props[NP.memo]={rich_text:rt_(r[B.memo].replace(/^'/,''))};
-  props[NP.status]={select:{name:'예약'}};
+  props[NP.status]={select:{name:notionStatus_(r)}};
   const createdIso=isoKst_(r[B.created]);
   if (createdIso) props[NP.created]={date:{start:createdIso}}; // 형식을 못 읽으면 비워 두고 나머지는 기록
   props[NP.bookingId]={rich_text:rt_(r[B.id])};
-  const stu=findStudentPage_(r[B.sid], r[B.name].replace(/^'/,''));
+  if (parent) {
+    props[NP.pname]={rich_text:rt_(r[B.pname])};
+    if (r[B.phone]) props[NP.phone]={phone_number:r[B.phone]};
+    if (r[B.method]) props[NP.method]={select:{name:r[B.method]}};
+    props[NP.prefs]={rich_text:rt_(r[B.prefText])};
+  }
+  const stu=findStudentPage_(r[B.sid], child);
   if (stu) props[NP.student]={relation:[{id:stu}]};
-  const page=notionApi_('post','/pages',{
-    parent:{type:'data_source_id',data_source_id:cfg.ds},
-    properties:props,
-    children:[
-      {object:'block',type:'heading_3',heading_3:{rich_text:rt_('상담 기록')}},
-      {object:'block',type:'paragraph',paragraph:{rich_text:[]}}
-    ]
-  });
+  const children=[];
+  if (parent && r[B.prefText]) {
+    children.push({object:'block',type:'heading_3',heading_3:{rich_text:rt_('희망 시간')}});
+    r[B.prefText].split('\n').forEach(t=>children.push({object:'block',type:'bulleted_list_item',bulleted_list_item:{rich_text:rt_(t)}}));
+  }
+  children.push({object:'block',type:'heading_3',heading_3:{rich_text:rt_('상담 기록')}});
+  children.push({object:'block',type:'paragraph',paragraph:{rich_text:[]}});
+  const page=notionApi_('post','/pages',{ parent:{type:'data_source_id',data_source_id:cfg.ds}, properties:props, children:children });
   return page.id;
+}
+
+/** 이미 노션에 있는 페이지를 현재 상태(신청→예약 확정, 취소)에 맞게 고칩니다. */
+function notionUpdate_(pageId, r) {
+  const props={};
+  props[NP.status]={select:{name:notionStatus_(r)}};
+  if (r[B.status]==='CONFIRMED') { const when=whenProp_(r); if (when) props[NP.when]=when; }
+  notionApi_('patch','/pages/'+pageId,{properties:props});
 }
 
 /** 전송할 행을 잠금 안에서 'SYNCING'으로 표시하고 돌려줍니다(같은 건을 두 번 만드는 것 방지). */
@@ -483,25 +661,19 @@ function syncOne_(item) {
   const r=item.row;
   let pageId=r[B.npage], result='DONE';
   try {
-    if (r[B.status]==='CANCELLED') {
-      if (pageId) {
-        const props={}; props[NP.status]={select:{name:'취소'}};
-        notionApi_('patch','/pages/'+pageId,{properties:props});
-      }
-    } else if (!pageId) {
-      pageId=notionCreate_(r);
-    }
+    if (pageId) notionUpdate_(pageId, r);
+    else if (r[B.status]!=='CANCELLED') pageId=notionCreate_(r);
   } catch(e) { result='ERROR: '+String(e.message||e).slice(0,180); }
   const lock=LockService.getScriptLock(); lock.waitLock(15000);
   try {
     const sh=sheet_('bookings');
     let rowNo=item.index+2;
-    let cur=sh.getRange(rowNo,1,1,HEADERS.bookings.length).getDisplayValues()[0];
+    let cur=sh.getRange(rowNo,1,1,NCOL).getDisplayValues()[0];
     if (cur[B.id]!==r[B.id]) { // 행 위치가 바뀐 경우 다시 찾기
       const k=data_('bookings').findIndex(x=>x[B.id]===r[B.id]); if (k<0) return;
-      rowNo=k+2; cur=sh.getRange(rowNo,1,1,HEADERS.bookings.length).getDisplayValues()[0];
+      rowNo=k+2; cur=sh.getRange(rowNo,1,1,NCOL).getDisplayValues()[0];
     }
-    // 전송하는 사이 교사가 예약을 취소했으면 다음 차례에 다시 보냅니다.
+    // 전송하는 사이 상태가 바뀌었으면(취소·확정) 다음 차례에 다시 보냅니다.
     if (result==='DONE' && cur[B.status]!==r[B.status]) result='PENDING';
     sh.getRange(rowNo,B.nst+1,1,2).setValues([[result,pageId||'']]);
     SpreadsheetApp.flush();
@@ -530,6 +702,7 @@ function setupNotion() {
   const have=ds.properties||{};
   const need={}; need[NP.title]='title'; need[NP.sid]='rich_text'; need[NP.when]='date'; need[NP.topic]='select';
   need[NP.memo]='rich_text'; need[NP.status]='select'; need[NP.created]='date'; need[NP.bookingId]='rich_text';
+  need[NP.kind]='select'; need[NP.pname]='rich_text'; need[NP.phone]='phone_number'; need[NP.method]='select'; need[NP.prefs]='rich_text';
   if (cfg.studentDs) need[NP.student]='relation';
   const problems=Object.keys(need).filter(k=>!have[k]||have[k].type!==need[k]).map(k=>k+'('+need[k]+')');
   if (problems.length) throw new Error('노션 속성 이름/형식이 다릅니다: '+problems.join(', '));
@@ -539,6 +712,6 @@ function setupNotion() {
   }
   ScriptApp.getProjectTriggers().filter(t=>t.getHandlerFunction()==='syncPendingToNotion').forEach(t=>ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('syncPendingToNotion').timeBased().everyMinutes(5).create();
-  console.log('노션 연결 성공: '+((ds.title||[]).map(x=>x.plain_text).join('')||'학생 상담 신청')+' / 재전송 트리거 설치 완료');
-  console.log('기존 예약 중 미전송 건 전송: '+JSON.stringify(syncPendingToNotion()));
+  console.log('노션 연결 성공: '+((ds.title||[]).map(x=>x.plain_text).join('')||'상담 신청')+' / 재전송 트리거 설치 완료');
+  console.log('미전송 건 전송: '+JSON.stringify(syncPendingToNotion()));
 }
