@@ -390,7 +390,19 @@ function notionApi_(method, path, body) {
 }
 
 const rt_ = s => s ? [{type:'text',text:{content:String(s).slice(0,2000)}}] : [];
-const kst_ = (d,t) => d+'T'+t+':00+09:00';
+// 시트 표시값(예: '2026-11-11 8:06', '2026. 11. 11 오후 3:20')을 노션 날짜 형식으로 바꿉니다. 못 읽으면 ''.
+function isoKst_(text) {
+  const v=String(text||'').trim();
+  const m=v.match(/(\d{4})\D{1,3}(\d{1,2})\D{1,3}(\d{1,2})\D*?(오전|오후|AM|PM)?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?/i);
+  if (!m) return '';
+  let h=Number(m[5]); const ap=(m[4]||'').toUpperCase();
+  if ((ap==='오후'||ap==='PM') && h<12) h+=12;
+  if ((ap==='오전'||ap==='AM') && h===12) h=0;
+  const p2=n=>String(n).padStart(2,'0');
+  if (h>23 || Number(m[6])>59) return '';
+  return m[1]+'-'+p2(m[2])+'-'+p2(m[3])+'T'+p2(h)+':'+m[6]+':'+(m[7]||'00')+'+09:00';
+}
+const kst_ = (d,t) => isoKst_(d+' '+t);
 
 function findStudentPage_(sid, name) {
   const cfg=notionCfg_();
@@ -422,11 +434,15 @@ function notionCreate_(r) {
   const props={};
   props[NP.title]={title:rt_(r[B.name].replace(/^'/,''))};
   props[NP.sid]={rich_text:rt_(r[B.sid])};
-  props[NP.when]={date:{start:kst_(r[B.date],r[B.start]), end: end?kst_(r[B.date],end):null}};
+  const startIso=kst_(r[B.date],r[B.start]);
+  if (!startIso) throw new Error('상담 날짜·시간 형식을 읽을 수 없습니다: '+r[B.date]+' '+r[B.start]);
+  const endIso=end?kst_(r[B.date],end):'';
+  props[NP.when]={date:{start:startIso, end: endIso||null}};
   if (r[B.topic]) props[NP.topic]={select:{name:r[B.topic]}};
   props[NP.memo]={rich_text:rt_(r[B.memo].replace(/^'/,''))};
   props[NP.status]={select:{name:'예약'}};
-  if (r[B.created]) props[NP.created]={date:{start:r[B.created].replace(' ','T')+':00+09:00'}};
+  const createdIso=isoKst_(r[B.created]);
+  if (createdIso) props[NP.created]={date:{start:createdIso}}; // 형식을 못 읽으면 비워 두고 나머지는 기록
   props[NP.bookingId]={rich_text:rt_(r[B.id])};
   const stu=findStudentPage_(r[B.sid], r[B.name].replace(/^'/,''));
   if (stu) props[NP.student]={relation:[{id:stu}]};
