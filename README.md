@@ -11,3 +11,14 @@
 
 서버는 구글 시트에 연결된 Apps Script(`apps-script/Code.gs`)입니다.
 시간표용 시트(`periods`, `timetable`, `tt_changes`)는 처음 사용할 때 자동으로 만들어집니다.
+
+## 상담 예약 (`counsel/`)
+
+학급 상담 예약 웹앱입니다. 예약이 들어오면 노션 '학생 상담 신청' DB에 자동으로 기록됩니다.
+
+- 학생 신청 화면: `counsel/`
+- 교사용 버튼(노션 임베드): `counsel/?mode=launcher` → 관리자 화면을 새 창으로 엽니다
+- 관리자 화면: `counsel/?mode=admin`
+
+서버는 구글 시트에 연결된 Apps Script(`counsel/apps-script/Code.gs`)이며, 화면은 이 서버와 데이터만 주고받습니다.
+노션 토큰은 Apps Script 스크립트 속성에만 저장합니다(저장소에 넣지 않습니다).
