@@ -110,7 +110,7 @@ function doPost(e) {
       case 'ttSaveBase':
         return json_(saveBase_(validCls_(b.class), b.base));
       case 'ttSaveDay':
-        return json_(saveDay_(validCls_(b.class), b.date, b.subjects));
+        return json_(saveDay_(validCls_(b.class), b.date, b.subjects, b.asDay));
       case 'ttSavePeriods':
         return json_(savePeriods_(b.periods));
 
@@ -257,6 +257,7 @@ function refreshCache_(cls) {
    - timetable  : class | day(월~금) | 1 | 2 | … | 10
    - tt_changes : class | date(yyyy-MM-dd) | period | subject | updatedAt
      (해당 날짜·교시에 행이 있으면 기본 시간표 대신 그 과목을 표시, 빈 과목 = 수업 없음)
+     (period가 0인 행 = 요일 바꾸기, subject에 '월'~'금': 그날은 그 요일 시간표로 운영)
    ========================================================= */
 
 function ensureTtSheets_() {
@@ -362,15 +363,24 @@ function readChangeRows_() {
         updatedAt: String(r[4])
       };
     })
-    .filter(function (c) { return c.cls && /^\d{4}-\d{2}-\d{2}$/.test(c.date) && c.period >= 1; });
+    .filter(function (c) {
+      return c.cls && /^\d{4}-\d{2}-\d{2}$/.test(c.date) &&
+        c.period >= 0 && c.period <= TT_MAX_PERIODS;
+    });
 }
 
+// { 'yyyy-MM-dd': { day: 5(요일 바꾸기, 있을 때만), '1': '과목', … } }
 function readChanges_(cls, fromDate) {
   const out = {};
   readChangeRows_().forEach(function (c) {
     if (c.cls !== cls || c.date < fromDate) return;
     if (!out[c.date]) out[c.date] = {};
-    out[c.date][String(c.period)] = c.subject;
+    if (c.period === 0) {
+      const d = DAY_NAMES.indexOf(c.subject) + 1;
+      if (d) out[c.date].day = d;
+    } else {
+      out[c.date][String(c.period)] = c.subject;
+    }
   });
   return out;
 }
@@ -431,15 +441,19 @@ function saveBase_(cls, base) {
   });
 }
 
-// 특정 날짜 시간표 저장: subjects = [1교시, 2교시, …]
-// 기본 시간표와 다른 교시만 tt_changes에 남깁니다. 모두 같으면 변경이 지워집니다.
-function saveDay_(cls, date, subjects) {
+// 특정 날짜 시간표 저장: subjects = [1교시, 2교시, …], asDay = 0(그대로) 또는 1(월)~5(금)
+// asDay가 있으면 그날은 그 요일 시간표로 운영하고, 그 요일 시간표와 다른 교시만 따로 남깁니다.
+// 기본 시간표와 모두 같으면 그날의 변경이 지워집니다.
+function saveDay_(cls, date, subjects, asDay) {
   date = validDate_(date);
   if (!Array.isArray(subjects)) throw new Error('시간표 값이 없습니다.');
+  asDay = Number(asDay) || 0;
+  if (asDay < 0 || asDay > 5) throw new Error('바꿀 요일이 올바르지 않습니다.');
   return withLock_(function () {
     const day = weekday_(date);
     const base = readBase_(cls);
-    const baseDay = day ? base[day] : [];
+    if (asDay === day) asDay = 0;
+    const baseDay = asDay ? base[asDay] : (day ? base[day] : []);
     const keepFrom = dateStr_(Date.now() - TT_KEEP_DAYS * 86400000);
 
     const rows = readChangeRows_()
@@ -452,6 +466,10 @@ function saveDay_(cls, date, subjects) {
 
     const stamp = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd HH:mm');
     let changed = 0;
+    if (asDay) {
+      rows.push([cls, date, '0', DAY_NAMES[asDay - 1], stamp]);
+      changed++;
+    }
     for (let i = 0; i < Math.min(subjects.length, TT_MAX_PERIODS); i++) {
       const s = cleanSubject_(subjects[i]);
       if (s !== (baseDay[i] || '')) {
