@@ -1566,8 +1566,32 @@
       padding: 6px;
     }
 
-    #timeBox.has-change > summary {
+    .time-section {
+      margin: 14px 0 4px;
+      padding: 12px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius, 6px);
+      background: var(--subtle);
+    }
+
+    .time-section h3 {
+      margin: 0 0 6px;
+      color: var(--navy);
+      font-size: 15px;
+    }
+
+    .time-section h3 .meta {
+      margin-left: 6px;
+      font-weight: 500;
+    }
+
+    #timeBox.has-change h3 {
       color: var(--chg-ink);
+    }
+
+    .teacher .calc-row #calcUntil {
+      width: 58px;
+      padding: 6px;
     }
 
     @media (max-width: 700px) {
@@ -3147,11 +3171,12 @@ namesBox.style.setProperty('--fs', maxSize + 'px');
 
                   <div class="teacher-msg" id="dayMsg" role="status"></div>
 
-                  <details class="paste-box" id="timeBox">
-                    <summary>이 날짜 교시 시각 바꾸기 (단축 수업 등 · 모든 학급 공통)</summary>
+                  <section class="time-section" id="timeBox">
+                    <h3>이 날짜 교시 시각 바꾸기 <span class="meta">단축 수업 등 · 그날만 · 모든 학급 공통</span></h3>
 
                     <p class="hint">
-                      그날에만 적용됩니다. 직접 고치거나, 아래 값을 넣고 ‘자동 계산’을 누르세요.
+                      위에서 고른 날짜에만 적용됩니다. 아래 칸을 직접 고치거나, 값을 넣고 ‘자동 계산’을 누르세요.
+                      예) 오전만 40분 수업: 1교시 시작 08:40, 수업 40분, 4교시까지 → 5교시부터는 원래 시각 그대로
                     </p>
 
                     <div class="row calc-row">
@@ -3160,6 +3185,7 @@ namesBox.style.setProperty('--fs', maxSize + 'px');
                       <label>쉬는 시간 <input id="calcBreak" type="number" min="0" max="60" value="10"> 분</label>
                       <label>점심 <input id="calcLunchAfter" type="number" min="0" max="10" value="4"> 교시 뒤
                         <input id="calcLunch" type="number" min="0" max="120" value="50"> 분</label>
+                      <label><input id="calcUntil" type="number" min="1" max="10" placeholder="전체"> 교시까지 바꾸기</label>
                       <button id="calcApply" type="button">자동 계산</button>
                     </div>
 
@@ -3171,7 +3197,7 @@ namesBox.style.setProperty('--fs', maxSize + 'px');
                     </div>
 
                     <div class="teacher-msg" id="timeMsg" role="status"></div>
-                  </details>
+                  </section>
 
                   <details class="paste-box" id="msgBox">
                     <summary>메시지 붙여넣기로 변경 반영 (메신저 시간표 변경 안내)</summary>
@@ -4042,17 +4068,33 @@ namesBox.style.setProperty('--fs', maxSize + 'px');
             return;
           }
 
+          const until = Math.min(rows.length, Number($('calcUntil').value) || rows.length);
+
           rows.forEach(function (row, index) {
             const inputs = row.querySelectorAll('input');
 
-            inputs[0].value = fromMin(t);
-            inputs[1].value = fromMin(t + classMin);
-            inputs[0].oninput();
+            if (index < until) {
+              inputs[0].value = fromMin(t);
+              inputs[1].value = fromMin(t + classMin);
+              t += classMin + (index + 1 === lunchAfter ? lunchMin : breakMin);
+            } else {
+              // 바꾸지 않는 교시는 원래 시각으로 둡니다.
+              inputs[0].value = inputs[0].dataset.base;
+              inputs[1].value = inputs[1].dataset.base;
+            }
 
-            t += classMin + (index + 1 === lunchAfter ? lunchMin : breakMin);
+            inputs[0].oninput();
           });
 
-          note('timeMsg', '계산했습니다. 확인 후 ‘이 날짜 시각 저장’을 누르세요.');
+          const last = rows[until - 1].querySelectorAll('input')[1].value;
+          const next = rows[until] ? rows[until].querySelectorAll('input')[0].value : '';
+          let text = '1~' + until + '교시를 계산했습니다. 확인 후 ‘이 날짜 시각 저장’을 누르세요.';
+
+          if (next && next < last) {
+            text += ' (' + until + '교시가 ' + last + '에 끝나는데 다음 교시가 ' + next + '에 시작해요. 확인하세요.)';
+          }
+
+          note('timeMsg', text);
         };
 
         function saveTimes(times, okText) {
