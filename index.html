@@ -857,11 +857,6 @@
        디자인 테마 (남색·각진 모서리·선으로 나누는 평면 구성)
        ========================================================= */
 
-    button,
-    input,
-    select {
-      border-radius: 0 !important;
-    }
 
     button:focus-visible,
     input:focus-visible,
@@ -1770,6 +1765,142 @@
 
     #msgPreview .primary {
       margin-top: 6px;
+    }
+
+    /* =========================================================
+       둥근 모서리 (노션 버튼·상자와 같은 6px)
+       ========================================================= */
+
+    :root {
+      --radius: 6px;
+      --radius-sm: 4px;
+    }
+
+    .tbtn,
+    .modal-head button,
+    .teacher button,
+    .teacher input,
+    .teacher select,
+    .paste-box textarea,
+    .display,
+    .box,
+    .paste-box,
+    .calc-row,
+    .msg-plan {
+      border-radius: var(--radius);
+    }
+
+    .teacher .tab {
+      border-radius: 0;
+    }
+
+    .tt-label,
+    .tt-swap,
+    .tag-swap {
+      border-radius: var(--radius-sm);
+    }
+
+    /* 교시 칸: 맞붙은 격자 → 간격을 둔 둥근 칸 */
+    .tt-strip {
+      gap: 5px;
+      border: 0;
+    }
+
+    .pcell,
+    .pcell.next,
+    .pcell.chg,
+    .pcell.chg.next,
+    .pcell.chg.now,
+    .pcell.chg.done {
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+
+    .pcell.now {
+      border-color: var(--navy);
+    }
+
+    .pcell.sel {
+      border-color: var(--sel);
+    }
+
+    .pcell.sel .pbody,
+    .pcell.sel.done .pbody,
+    .pcell.sel.now .pbody {
+      box-shadow: none;
+    }
+
+    .pcell.sel.chg .pbody {
+      box-shadow: inset 0 -4px 0 var(--chg);
+    }
+
+    .pcell.sel.now {
+      box-shadow: inset 0 0 0 2px #5eead4;
+    }
+
+    .pbadge {
+      border-radius: 0 0 0 var(--radius-sm);
+    }
+
+    .pcell.now .pbody::before {
+      border-radius: 0 0 var(--radius-sm) 0;
+    }
+
+    /* 주간 시간표 팝업 */
+    .modal {
+      padding: 6px;
+    }
+
+    .modal-box {
+      border-radius: 8px;
+    }
+
+    /* 학번 키패드 */
+    .keys {
+      gap: 4px;
+      border: 0;
+    }
+
+    .keys button {
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+    }
+
+    .keys .ok {
+      border-color: var(--navy);
+    }
+
+    .display {
+      border: 1px solid var(--line);
+      border-bottom: 2px solid var(--navy);
+    }
+
+    /* 교사 화면 표 */
+    .base-wrap {
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      margin-bottom: 10px;
+    }
+
+    .base-table {
+      margin-bottom: 0;
+      border-style: hidden;
+    }
+
+    .day-grid {
+      gap: 5px;
+      border: 0;
+    }
+
+    .day-cell,
+    .day-cell.changed {
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+    }
+
+    .teacher .student {
+      border-radius: var(--radius);
     }
 
   </style>
