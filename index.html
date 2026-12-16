@@ -5225,23 +5225,27 @@ namesBox.style.setProperty('--fs', maxSize + 'px');
           </main>
         `;
 
+        // 링크 자체의 새 탭 열기는 항상 막고, 창은 한 번만 엽니다.
+        // (엣지에서는 노션 안 버튼이 연 팝업을 돌려주지 않아 창이 2개 뜨던 문제)
+        let opening = false;
         $('launchBtn').addEventListener('click', function (event) {
-          const width = Math.min(920, screen.availWidth - 40);
-          const height = Math.min(980, screen.availHeight - 40);
-          const left = Math.max(0, Math.round((screen.availWidth - width) / 2));
-          const top = Math.max(0, Math.round((screen.availHeight - height) / 2));
+          event.preventDefault();
+          if (opening) return;
+          opening = true;
+          setTimeout(function () { opening = false; }, 1500);
+
+          const sc = window.screen;
+          const width = Math.min(920, sc.availWidth - 40);
+          const height = Math.min(980, sc.availHeight - 40);
+          const left = Math.max(0, Math.round((sc.availWidth - width) / 2));
+          const top = Math.max(0, Math.round((sc.availHeight - height) / 2));
 
           const win = window.open(
             target,
             'hsHeyTeacher',
             'popup=yes,width=' + width + ',height=' + height + ',left=' + left + ',top=' + top
           );
-
-          // 팝업이 열렸으면 그 창을 쓰고, 막혔으면 링크대로 새 탭에서 엽니다.
-          if (win) {
-            event.preventDefault();
-            win.focus();
-          }
+          if (win) { try { win.focus(); } catch (e) {} }
         });
       }
 
