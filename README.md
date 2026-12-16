@@ -9,6 +9,8 @@
 - 교사 화면: `index.html?mode=teacher`
   - 학생 호출 / 시간표 관리(날짜별 변경, 기본 주간 시간표, 교시 시각)
 
+상담은 회차(예: 2학기 2차 학생 상담)로 나눠 관리하며, 신청 화면에는 공개 중인 회차 하나만 보입니다.
+
 서버는 구글 시트에 연결된 Apps Script(`apps-script/Code.gs`)입니다.
 시간표용 시트(`periods`, `timetable`, `tt_changes`)는 처음 사용할 때 자동으로 만들어집니다.
 

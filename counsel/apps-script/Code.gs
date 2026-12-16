@@ -1,16 +1,20 @@
 /**
- * 학급 상담 예약 v4.2 (학생 + 학부모 + 사전 질문 + 지난 시간 일괄 삭제) - Apps Script(데이터 서버) + GitHub Pages(화면) + Notion
+ * 학급 상담 예약 v5.0 (상담 회차 관리) - Apps Script(데이터 서버) + GitHub Pages(화면) + Notion
  *
  * 화면은 GitHub Pages(HS-Hey 저장소의 counsel 폴더)에 있고, 이 스크립트는 데이터만 주고받습니다.
- *  - 학생 상담: 선착순으로 시간 1개 예약 → 즉시 확정
+ *  - 상담 회차: 학생·학부모 상담을 회차(예: 2학기 2차 학생 상담)로 나눠 관리합니다.
+ *    회차마다 시간표·예약·공지·신청 기간·사전 질문이 따로 있고, 지난 회차는 지우지 않고 보관됩니다.
+ *    신청 화면에는 '신청 화면에 공개' 중인 회차 하나만 보입니다(학생·학부모 각각).
+ *  - 학생 상담: 선착순으로 시간 1개 예약 → 즉시 확정 (같은 회차에서 1인 1회)
  *  - 학부모 상담: 희망 시간을 여러 개 신청 → 교사가 관리자 화면에서 1개로 확정
- *  - 모든 신청은 노션 '상담 신청' DB에 자동 기록됩니다(구분: 학생/학부모).
- *  - 학생 사전 질문: 관리자 화면에서 질문(최대 10개)을 만들면 학생이 신청할 때 답합니다.
+ *  - 모든 신청은 노션 '상담 신청' DB에 자동 기록됩니다(구분·상담 회차 포함).
+ *  - 학생 사전 질문: 회차마다 질문(최대 10개)을 만들면 학생이 신청할 때 답합니다.
  *    시트 '사전 질문 응답' 탭에는 질문·답변이 칸별로, 노션에는 '사전 질문 응답' 한 칸에 모아 기록됩니다.
  *
- * [업그레이드(v3·v4 → v4.2)]
+ * [업그레이드(v3·v4 → v5.0)]
  * 1) 이 파일을 붙여넣고 저장합니다.
- * 2) setupProject()를 1회 실행합니다. (필요한 열·탭·설정만 추가됩니다. 기존 데이터·비밀번호 유지)
+ * 2) setupProject()를 1회 실행합니다. ('상담 회차' 탭이 생기고, 지금까지의 데이터는 '기존 학생 상담'·'기존 학부모 상담' 회차로 묶입니다.
+ *    기존 데이터·비밀번호 유지)
  * 3) setupNotion()을 1회 실행합니다. (노션 속성 점검)
  * 4) 배포 > 배포 관리 > 수정 > 새 버전. 액세스 권한은 '모든 사용자'.
  *
@@ -22,19 +26,22 @@
  * [스크립트 속성] NOTION_TOKEN, NOTION_DATA_SOURCE_ID, NOTION_STUDENT_DS_ID(선택)
  */
 const TZ = 'Asia/Seoul';
-const TABS = { slots:'시간표', bookings:'예약명단', settings:'설정', answers:'사전 질문 응답' };
+const TABS = { rounds:'상담 회차', slots:'시간표', bookings:'예약명단', settings:'설정', answers:'사전 질문 응답' };
 const HEADERS = {
-  slots: ['슬롯ID','상담 날짜','시작시간','종료시간','상태','예약ID','구분'],
+  rounds: ['회차ID','구분','회차 이름','공지','장소','신청 오픈','신청 마감','사전 질문','생성시각'],
+  slots: ['슬롯ID','상담 날짜','시작시간','종료시간','상태','예약ID','구분','회차ID'],
   bookings: ['예약ID','학번','이름','상담 날짜','시작시간','슬롯ID','상태','신청시각','종료시간','상담 주제','하고 싶은 이야기','노션 상태','노션 페이지ID',
-             '구분','학부모 성함','학부모 연락처','상담 방식','희망 슬롯ID','희망 시간','사전 질문 응답'],
+             '구분','학부모 성함','학부모 연락처','상담 방식','희망 슬롯ID','희망 시간','사전 질문 응답','회차ID'],
   settings: ['항목','값'],
-  answers: ['예약ID','학번','이름','신청시각'].concat([].concat.apply([], Array.from({length:10},(_,i)=>['질문'+(i+1),'답변'+(i+1)])))
+  answers: ['예약ID','학번','이름','신청시각'].concat([].concat.apply([], Array.from({length:10},(_,i)=>['질문'+(i+1),'답변'+(i+1)]))).concat(['회차ID'])
 };
 // 시간표 열 번호(0부터)
-const S = { id:0, date:1, start:2, end:3, status:4, booking:5, kind:6 };
+const S = { id:0, date:1, start:2, end:3, status:4, booking:5, kind:6, round:7 };
+// 상담 회차 열 번호(0부터)
+const R = { id:0, kind:1, name:2, notice:3, location:4, openAt:5, closeAt:6, questions:7, created:8 };
 // 예약명단 열 번호(0부터)
 const B = { id:0, sid:1, name:2, date:3, start:4, slot:5, status:6, created:7, end:8, topic:9, memo:10, nst:11, npage:12,
-            kind:13, pname:14, phone:15, method:16, prefIds:17, prefText:18, qa:19 };
+            kind:13, pname:14, phone:15, method:16, prefIds:17, prefText:18, qa:19, round:20 };
 const MAX_QUESTIONS = 10, MAX_ANSWER = 500;
 const NCOL = HEADERS.bookings.length;
 const TOPICS = ['학업','진로·진학','교우관계','생활','기타'];
@@ -42,6 +49,7 @@ const METHODS = ['대면','유선','대면 및 유선'];
 const MAX_PREFS = 6;
 const KINDS = ['student','parent'];
 const KIND_LABEL = { student:'학생', parent:'학부모' };
+const LEGACY_NAME = { student:'기존 학생 상담', parent:'기존 학부모 상담' };
 // 설정 항목(학부모는 앞에 p_)
 const SETTING_KEYS = ['title','notice','location','openAt','closeAt'];
 const SETTING_DEFAULTS = {
@@ -53,7 +61,7 @@ const SETTING_DEFAULTS = {
 const NP = {
   title:'이름', sid:'학번', student:'학생', when:'상담 일시', topic:'상담 주제',
   memo:'하고 싶은 이야기', status:'상태', created:'신청 시각', bookingId:'예약ID',
-  kind:'구분', pname:'학부모 성함', phone:'학부모 연락처', method:'상담 방식', prefs:'희망 시간', qa:'사전 질문 응답'
+  kind:'구분', pname:'학부모 성함', phone:'학부모 연락처', method:'상담 방식', prefs:'희망 시간', qa:'사전 질문 응답', round:'상담 회차'
 };
 const NOTION_VERSION = '2025-09-03';
 // 학생 명렬표에서 담임반 학생만 찾기 (교과반에도 같은 학번으로 들어 있는 학생이 있어 학급으로 구분)
@@ -72,9 +80,8 @@ function setupProject() {
     sh.getRange(1,1,1,n).setValues([HEADERS[key]]);
     sh.setFrozenRows(1);
     sh.getRange(1,1,1,n).setFontWeight('bold').setBackground('#24252a').setFontColor('#ffffff');
-    if (key === 'slots') sh.getRange('A:G').setNumberFormat('@');
-    if (key === 'bookings') sh.getRange('A:T').setNumberFormat('@');
-    if (key === 'answers') sh.getRange(1,1,sh.getMaxRows(),n).setNumberFormat('@');
+    // 모든 칸을 글자 형식으로(날짜·시간이 자동 변환되지 않게)
+    sh.getRange(1,1,sh.getMaxRows(),n).setNumberFormat('@');
     sh.autoResizeColumns(1,n);
   });
   // 설정 기본값 채우기(없는 항목만)
@@ -85,6 +92,18 @@ function setupProject() {
     if (!(key in cur)) add[key] = SETTING_DEFAULTS[kind][k] || '';
   }));
   if (Object.keys(add).length) writeSettings_(add);
+  // 회차가 없던 이전 데이터는 '기존 ○○ 상담' 회차로 묶습니다(시트의 회차ID가 비어 있으면 이 회차로 봅니다).
+  const all = settings_(), rounds = rounds_(), cur2 = {};
+  KINDS.forEach(kind => {
+    if (!rounds.some(r=>r.kind===kind)) {
+      const old = kindSettings_(all, kind);
+      writeRound_({ id:legacyId_(kind), kind:kind, name:LEGACY_NAME[kind], notice:old.notice, location:old.location,
+        openAt:old.openAt, closeAt:old.closeAt, questions: kind==='student' ? questions_(all) : [], created:now_() });
+      console.log('회차 생성: '+LEGACY_NAME[kind]);
+    }
+    if (!all['current_'+kind]) cur2['current_'+kind] = legacyId_(kind);
+  });
+  if (Object.keys(cur2).length) writeSettings_(cur2);
   const props = PropertiesService.getScriptProperties();
   if (!props.getProperty('ADMIN_SALT')) {
     const pin = createPin_();
@@ -172,7 +191,7 @@ function changeAdminPassword(token, currentPassword, newPassword) {
 const API = {
   publicData: publicData, reserve: reserve, requestParent: requestParent,
   adminLogin: adminLogin, adminLogout: adminLogout, changeAdminPassword: changeAdminPassword,
-  adminData: adminData, saveSettings: saveSettings, addSlots: addSlots, deleteSlot: deleteSlot,
+  adminData: adminData, saveRound: saveRound, createRound: createRound, setCurrentRound: setCurrentRound, addSlots: addSlots, deleteSlot: deleteSlot,
   cancelBooking: cancelBooking, confirmParent: confirmParent, saveQuestions: saveQuestions, deletePastSlots: deletePastSlots, exportExcel: exportExcel, adminSyncNotion: adminSyncNotion
 };
 
@@ -241,6 +260,37 @@ function questions_(all) {
 }
 function questionsKey_(list) { return JSON.stringify(list.map(x=>[x.q,x.required?1:0])); }
 function slotKind_(r) { return kind_(r[S.kind]); }
+/* ----- 상담 회차 ----- */
+function legacyId_(kind) { return 'legacy-'+kind; }
+function slotRound_(r) { return r[S.round] || legacyId_(slotKind_(r)); }
+function bookingRound_(r) { return r[B.round] || legacyId_(bookingKind_(r)); }
+function parseQs_(text) {
+  try { const list=JSON.parse(text||'[]'); return Array.isArray(list) ? list.filter(x=>x&&x.q).slice(0,MAX_QUESTIONS).map(x=>({q:String(x.q),required:!!x.required})) : []; }
+  catch(e) { return []; }
+}
+function rounds_() {
+  const sh = sheet_('rounds');
+  if (!sh || sh.getLastRow() < 2) return [];
+  return sh.getRange(2,1,sh.getLastRow()-1,HEADERS.rounds.length).getDisplayValues().filter(r=>r[R.id]).map(r=>({
+    id:r[R.id], kind:kind_(r[R.kind]), name:r[R.name], notice:r[R.notice], location:r[R.location],
+    openAt:r[R.openAt], closeAt:r[R.closeAt], questions:parseQs_(r[R.questions]), created:r[R.created] }));
+}
+function findRound_(id) { return rounds_().find(r=>r.id===id) || null; }
+function writeRound_(rd) {
+  const sh = sheet_('rounds');
+  const row = [rd.id, rd.kind, safeCell_(rd.name), safeCell_(rd.notice||''), safeCell_(rd.location||''), rd.openAt||'', rd.closeAt||'',
+               JSON.stringify(rd.questions||[]), rd.created||now_()];
+  const ids = sh.getLastRow()>=2 ? sh.getRange(2,1,sh.getLastRow()-1,1).getDisplayValues().map(r=>r[0]) : [];
+  const i = ids.indexOf(rd.id);
+  if (i>=0) sh.getRange(i+2,1,1,row.length).setValues([row]); else sh.appendRow(row);
+  SpreadsheetApp.flush();
+}
+/** 지금 신청 화면에 공개 중인 회차 */
+function currentRound_(kind, all) {
+  const id = (all || settings_())['current_'+kind];
+  const rd = id ? findRound_(id) : null;
+  return rd && rd.kind===kind ? rd : null;
+}
 function bookingKind_(r) { return kind_(r[B.kind]); }
 function now_() { return Utilities.formatDate(new Date(),TZ,'yyyy-MM-dd HH:mm'); }
 function state_(s) {
@@ -266,12 +316,13 @@ function emptyRow_() { return new Array(NCOL).fill(''); }
 
 function publicData(kind) {
   kind = kind_(kind);
-  const all = settings_();
-  const s = kindSettings_(all, kind);
-  const qs = kind==='student' ? questions_(all) : [];
-  const slots = data_('slots').filter(r=>slotKind_(r)===kind)
-    .map(r=>({id:r[S.id],date:r[S.date],start:r[S.start],end:r[S.end],available:r[S.status]==='OPEN'}));
-  return { kind:kind, settings:{title:s.title,notice:s.notice,location:s.location,openAt:s.openAt,closeAt:s.closeAt},
+  const rd = currentRound_(kind);
+  const s = rd ? {title:rd.name, notice:rd.notice, location:rd.location, openAt:rd.openAt, closeAt:rd.closeAt}
+               : {title:SETTING_DEFAULTS[kind].title, notice:'', location:'', openAt:'', closeAt:''};
+  const qs = rd && kind==='student' ? rd.questions : [];
+  const slots = rd ? data_('slots').filter(r=>slotKind_(r)===kind && slotRound_(r)===rd.id)
+    .map(r=>({id:r[S.id],date:r[S.date],start:r[S.start],end:r[S.end],available:r[S.status]==='OPEN'})) : [];
+  return { kind:kind, round:rd?rd.id:'', settings:s,
            status:state_(s), serverNow:now_(), slots:slots, topics:TOPICS, methods:METHODS, maxPrefs:MAX_PREFS,
            questions:qs, questionsKey:questionsKey_(qs) };
 }
@@ -291,19 +342,19 @@ function reserve(payload) {
   if (!lock.tryLock(20000)) throw new Error('신청자가 많습니다. 잠시 후 다시 시도해 주세요.');
   let claimed, result;
   try {
-    const all = settings_();
-    const s = kindSettings_(all,'student');
-    const qs = questions_(all);
+    const rd = currentRound_('student');
+    if (!rd) throw new Error('지금 진행 중인 학생 상담이 없습니다.');
+    const s = rd, qs = rd.questions;
     if (qs.length && String(payload && payload.questionsKey || '') !== questionsKey_(qs))
       throw new Error('선생님이 사전 질문을 바꿨습니다. 새로고침한 뒤 다시 답해 주세요.');
     const answers = qs.map((q,i)=>safeText_(rawAnswers[i],MAX_ANSWER).replace(/\r/g,'').replace(/\n{2,}/g,'\n'));
     qs.forEach((q,i)=>{ if (q.required && !answers[i]) throw new Error('사전 질문 '+(i+1)+'번에 답해 주세요.'); });
     if (state_(s) !== 'OPEN') throw new Error('현재 상담 예약 접수 시간이 아닙니다.');
     const bookings = data_('bookings');
-    if (bookings.some(r=>bookingKind_(r)==='student' && r[B.sid]===id && r[B.status]==='CONFIRMED'))
-      throw new Error('이 학번으로 이미 예약이 완료되었습니다. 변경이 필요하면 선생님께 문의하세요.');
+    if (bookings.some(r=>bookingKind_(r)==='student' && bookingRound_(r)===rd.id && r[B.sid]===id && r[B.status]==='CONFIRMED'))
+      throw new Error('이번 상담에 이 학번으로 이미 예약이 완료되었습니다. 변경이 필요하면 선생님께 문의하세요.');
     const slots = data_('slots');
-    const ix = slots.findIndex(r=>r[S.id]===slotId && slotKind_(r)==='student');
+    const ix = slots.findIndex(r=>r[S.id]===slotId && slotKind_(r)==='student' && slotRound_(r)===rd.id);
     if (ix === -1) throw new Error('선택한 상담 시간을 찾지 못했습니다.');
     const row=slots[ix];
     if (row[S.status] !== 'OPEN') throw new Error('이미 다른 학생이 예약한 시간입니다. 다른 시간을 선택해 주세요.');
@@ -313,13 +364,14 @@ function reserve(payload) {
     const newRow=emptyRow_();
     newRow[B.id]=reservationId; newRow[B.sid]=id; newRow[B.name]=name; newRow[B.date]=row[S.date]; newRow[B.start]=row[S.start];
     newRow[B.slot]=slotId; newRow[B.status]='CONFIRMED'; newRow[B.created]=now_(); newRow[B.end]=row[S.end];
-    newRow[B.topic]=topic; newRow[B.memo]=safeCell_(memo); newRow[B.nst]='SYNCING@'+Date.now(); newRow[B.kind]='student';
+    newRow[B.topic]=topic; newRow[B.memo]=safeCell_(memo); newRow[B.nst]='SYNCING@'+Date.now(); newRow[B.kind]='student'; newRow[B.round]=rd.id;
     if (qs.length) newRow[B.qa]=safeCell_(qaText_(qs,answers));
     bookingsSh.appendRow(newRow);
     if (qs.length) {
       const aRow=[reservationId,id,name,newRow[B.created]];
       qs.forEach((q,i)=>aRow.push(safeCell_(q.q),safeCell_(answers[i])));
-      while (aRow.length<HEADERS.answers.length) aRow.push('');
+      while (aRow.length<HEADERS.answers.length-1) aRow.push('');
+      aRow.push(rd.id);
       sheet_('answers').appendRow(aRow);
     }
     try {
@@ -366,14 +418,15 @@ function requestParent(payload) {
   if (!lock.tryLock(20000)) throw new Error('신청자가 많습니다. 잠시 후 다시 시도해 주세요.');
   let claimed, result;
   try {
-    const s = kindSettings_(settings_(),'parent');
-    if (state_(s) !== 'OPEN') throw new Error('현재 학부모 상담 신청 기간이 아닙니다.');
+    const rd = currentRound_('parent');
+    if (!rd) throw new Error('지금 진행 중인 학부모 상담이 없습니다.');
+    if (state_(rd) !== 'OPEN') throw new Error('현재 학부모 상담 신청 기간이 아닙니다.');
     const bookings = data_('bookings');
-    if (bookings.some(r=>bookingKind_(r)==='parent' && r[B.sid]===sid && (r[B.status]==='REQUESTED'||r[B.status]==='CONFIRMED')))
+    if (bookings.some(r=>bookingKind_(r)==='parent' && bookingRound_(r)===rd.id && r[B.sid]===sid && (r[B.status]==='REQUESTED'||r[B.status]==='CONFIRMED')))
       throw new Error('이미 접수된 신청이 있습니다. 변경은 담임교사에게 문의해 주세요.');
     const slots = data_('slots'), now = now_();
     const chosen = uniq.map(id=>{
-      const r = slots.find(x=>x[S.id]===id && slotKind_(x)==='parent');
+      const r = slots.find(x=>x[S.id]===id && slotKind_(x)==='parent' && slotRound_(x)===rd.id);
       if (!r) throw new Error('선택한 시간 중 없어진 시간이 있습니다. 새로고침 후 다시 골라 주세요.');
       if (r[S.status]!=='OPEN') throw new Error(slotLabel_(r)+'은(는) 이미 마감되었습니다. 다른 시간을 골라 주세요.');
       if (r[S.date]+' '+r[S.start] <= now) throw new Error(slotLabel_(r)+'은(는) 지난 시간입니다.');
@@ -381,7 +434,7 @@ function requestParent(payload) {
     }).sort((a,b)=>(a[S.date]+a[S.start]).localeCompare(b[S.date]+b[S.start]));
     const row = emptyRow_();
     row[B.id]=Utilities.getUuid(); row[B.sid]=sid; row[B.name]=child; row[B.status]='REQUESTED'; row[B.created]=now;
-    row[B.memo]=safeCell_(memo); row[B.nst]='SYNCING@'+Date.now(); row[B.kind]='parent';
+    row[B.memo]=safeCell_(memo); row[B.nst]='SYNCING@'+Date.now(); row[B.kind]='parent'; row[B.round]=rd.id;
     row[B.pname]=pname; row[B.phone]=phone; row[B.method]=method;
     row[B.prefIds]=chosen.map(r=>r[S.id]).join(','); row[B.prefText]=chosen.map(slotLabel_).join('\n');
     sheet_('bookings').appendRow(row);
@@ -398,18 +451,18 @@ function requestParent(payload) {
 function adminData(token) {
   requireAdmin_(token);
   const all = settings_();
-  const slots = data_('slots').map(r=>({id:r[S.id],date:r[S.date],start:r[S.start],end:r[S.end],status:r[S.status],bookingId:r[S.booking],kind:slotKind_(r)}));
+  const slots = data_('slots').map(r=>({id:r[S.id],date:r[S.date],start:r[S.start],end:r[S.end],status:r[S.status],bookingId:r[S.booking],kind:slotKind_(r),round:slotRound_(r)}));
   const rows = data_('bookings');
-  const bookings = rows.map(r=>({id:r[B.id],kind:bookingKind_(r),studentId:r[B.sid],name:r[B.name],date:r[B.date],start:r[B.start],end:r[B.end],slotId:r[B.slot],
+  const bookings = rows.map(r=>({id:r[B.id],kind:bookingKind_(r),round:bookingRound_(r),studentId:r[B.sid],name:r[B.name],date:r[B.date],start:r[B.start],end:r[B.end],slotId:r[B.slot],
     status:r[B.status],created:r[B.created],topic:r[B.topic],memo:r[B.memo],
     parentName:r[B.pname],phone:r[B.phone],method:r[B.method],
     prefs:(r[B.prefIds]||'').split(',').filter(Boolean), qa:r[B.qa]||'',
     notion:notionLabel_(r), notionError:(r[B.nst]||'').indexOf('ERROR')===0?r[B.nst].replace(/^ERROR:\s*/,''):''}));
   const count=k=>bookings.filter(b=>b.notion===k).length;
-  const out = { slots:slots, bookings:bookings, settings:{}, status:{},
+  const out = { slots:slots, bookings:bookings,
     notion:{ready:notionReady_(),done:count('done'),pending:count('pending'),error:count('error')} };
-  KINDS.forEach(k=>{ out.settings[k]=kindSettings_(all,k); out.status[k]=state_(out.settings[k]); });
-  out.questions = questions_(all);
+  out.rounds = rounds_().map(rd=>Object.assign(rd,{state:state_(rd)}));
+  out.current = {}; KINDS.forEach(k=>out.current[k]=all['current_'+k]||'');
   out.serverNow = now_();
   return out;
 }
@@ -419,22 +472,50 @@ function notionLabel_(r) {
   if (st.indexOf('ERROR')===0) return 'error';
   return 'pending';
 }
-function saveSettings(token, form, kind) {
+/** 회차 설정 저장(이름·공지·장소·신청 기간) */
+function saveRound(token, roundId, form) {
+  requireAdmin_(token);
+  const lock=LockService.getScriptLock(); lock.waitLock(15000);
+  try {
+    const rd = findRound_(String(roundId||''));
+    if (!rd) throw new Error('상담 회차를 찾지 못했습니다.');
+    const name = safeText_(form.name,60).replace(/,/g,' ');
+    if (!name) throw new Error('회차 이름을 입력하세요.');
+    const openAt = safeText_(form.openAt,16).replace('T',' '), closeAt = safeText_(form.closeAt,16).replace('T',' ');
+    if ((openAt||closeAt) && (!validateDateTime_(openAt)||!validateDateTime_(closeAt)||openAt>=closeAt))
+      throw new Error('신청 오픈·마감 날짜와 시간을 정확히 입력하세요.');
+    if (rounds_().some(r=>r.id!==rd.id && r.kind===rd.kind && r.name===name)) throw new Error('같은 이름의 회차가 이미 있습니다.');
+    Object.assign(rd,{ name:name, notice:safeText_(form.notice,2000), location:safeText_(form.location,100), openAt:openAt, closeAt:closeAt });
+    writeRound_(rd);
+  } finally { lock.releaseLock(); }
+  return {ok:true};
+}
+/** 새 회차 만들기: 공지·장소·사전 질문은 지금 공개 중인 회차에서 복사하고, 새 회차를 신청 화면에 공개합니다. */
+function createRound(token, kind, name) {
   requireAdmin_(token);
   kind = kind_(kind);
-  const values = {
-    title:safeText_(form.title,60)||SETTING_DEFAULTS[kind].title,
-    notice:safeText_(form.notice,2000),
-    location:safeText_(form.location,100),
-    openAt:safeText_(form.openAt,16).replace('T',' '),
-    closeAt:safeText_(form.closeAt,16).replace('T',' ')
-  };
-  if (!validateDateTime_(values.openAt)||!validateDateTime_(values.closeAt) || values.openAt>=values.closeAt)
-    throw new Error('신청 오픈·마감 날짜와 시간을 정확히 입력하세요.');
-  const out = {};
-  Object.keys(values).forEach(k=>out[skey_(kind,k)]=values[k]);
+  name = safeText_(name,60).replace(/,/g,' ');
+  if (!name) throw new Error('회차 이름을 입력하세요.');
   const lock=LockService.getScriptLock(); lock.waitLock(15000);
-  try { writeSettings_(out); } finally { lock.releaseLock(); }
+  try {
+    if (rounds_().some(r=>r.kind===kind && r.name===name)) throw new Error('같은 이름의 회차가 이미 있습니다.');
+    const base = currentRound_(kind) || {};
+    const rd = { id:'r'+Date.now().toString(36), kind:kind, name:name, notice:base.notice||SETTING_DEFAULTS[kind].notice,
+      location:base.location||SETTING_DEFAULTS[kind].location, openAt:'', closeAt:'', questions:base.questions||[], created:now_() };
+    writeRound_(rd);
+    const o={}; o['current_'+kind]=rd.id; writeSettings_(o);
+    return {ok:true, id:rd.id};
+  } finally { lock.releaseLock(); }
+}
+/** 이 회차를 신청 화면에 공개(학생·학부모 각각 1개) */
+function setCurrentRound(token, kind, roundId) {
+  requireAdmin_(token);
+  kind = kind_(kind);
+  const rd = findRound_(String(roundId||''));
+  if (!rd || rd.kind!==kind) throw new Error('상담 회차를 찾지 못했습니다.');
+  const o={}; o['current_'+kind]=rd.id;
+  const lock=LockService.getScriptLock(); lock.waitLock(15000);
+  try { writeSettings_(o); } finally { lock.releaseLock(); }
   return {ok:true};
 }
 function minutes_(s){const p=s.split(':').map(Number);return p[0]*60+p[1];}
@@ -442,6 +523,8 @@ function hhmm_(n){return String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%6
 function addSlots(token,form) {
   requireAdmin_(token);
   const kind=kind_(form.kind);
+  const rd=findRound_(String(form.round||''));
+  if(!rd||rd.kind!==kind)throw new Error('상담 회차를 먼저 고르세요.');
   const date=safeText_(form.date,10),start=safeText_(form.start,5),end=safeText_(form.end,5),duration=Number(form.duration);
   if(!validateDate_(date)||!validateTime_(start)||!validateTime_(end))throw new Error('날짜와 시간을 확인하세요.');
   if(![10,15,20,30,40,60].includes(duration))throw new Error('상담 간격이 올바르지 않습니다.');
@@ -453,7 +536,7 @@ function addSlots(token,form) {
     const rows=[];
     for(let m=minutes_(start);m+duration<=minutes_(end);m+=duration){
       const time=hhmm_(m),key=date+' '+time;
-      if(!existing.has(key)){rows.push([Utilities.getUuid(),date,time,hhmm_(m+duration),'OPEN','',kind]);existing.add(key);}
+      if(!existing.has(key)){rows.push([Utilities.getUuid(),date,time,hhmm_(m+duration),'OPEN','',kind,rd.id]);existing.add(key);}
     }
     if(!rows.length)throw new Error('추가할 시간이 없습니다. 기존 시간(학생·학부모 포함)과 겹치거나 간격이 맞지 않습니다.');
     const sh=sheet_('slots');sh.getRange(sh.getLastRow()+1,1,rows.length,HEADERS.slots.length).setValues(rows);
@@ -476,13 +559,13 @@ function deleteSlot(token,slotId) {
  * 이미 끝난 상담 시간(종료 시각이 지난 시간)을 시간표에서 한꺼번에 지웁니다.
  * 예약명단·사전 질문 응답·노션 기록은 그대로 남습니다.
  */
-function deletePastSlots(token, kind) {
+function deletePastSlots(token, kind, roundId) {
   requireAdmin_(token);
   kind = kind_(kind);
   const lock=LockService.getScriptLock(); lock.waitLock(15000);
   try {
     const sh=sheet_('slots'), rows=data_('slots'), now=now_();
-    const keep=rows.filter(r=>!(slotKind_(r)===kind && r[S.date]+' '+(r[S.end]||r[S.start]) <= now));
+    const keep=rows.filter(r=>!(slotKind_(r)===kind && (!roundId || slotRound_(r)===roundId) && r[S.date]+' '+(r[S.end]||r[S.start]) <= now));
     const removed=rows.length-keep.length;
     if (!removed) return {deleted:0};
     const n=HEADERS.slots.length;
@@ -536,23 +619,28 @@ function qaText_(qs, answers) {
   return qs.map((q,i)=>'Q'+(i+1)+'. '+q.q+'\nA. '+(answers[i]||'(무응답)')).join('\n\n');
 }
 /** 관리자: 학생 사전 질문 저장 [{q, required}] */
-function saveQuestions(token, list) {
+function saveQuestions(token, list, roundId) {
   requireAdmin_(token);
   if (!Array.isArray(list)) throw new Error('질문 목록이 올바르지 않습니다.');
   const clean = list.map(x=>({q:safeText_(x && x.q,200), required:!!(x && x.required)})).filter(x=>x.q);
   if (clean.length > MAX_QUESTIONS) throw new Error('사전 질문은 최대 '+MAX_QUESTIONS+'개까지 만들 수 있습니다.');
   const lock=LockService.getScriptLock(); lock.waitLock(15000);
-  try { writeSettings_({questions: JSON.stringify(clean)}); } finally { lock.releaseLock(); }
+  try {
+    const rd = findRound_(String(roundId||''));
+    if (!rd || rd.kind!=='student') throw new Error('학생 상담 회차를 찾지 못했습니다.');
+    rd.questions = clean; writeRound_(rd);
+  } finally { lock.releaseLock(); }
   return {ok:true, count:clean.length};
 }
 function markPending_(sh,i,r) {
   // 전송 중인 건은 그 전송이 끝나며 상태 변화를 감지해 다시 보내므로 건드리지 않습니다.
   if((r[B.nst]||'').indexOf('SYNCING@')!==0) sh.getRange(i+2,B.nst+1).setValue('PENDING');
 }
-function exportExcel(token, kind) {
+function exportExcel(token, kind, roundId) {
   requireAdmin_(token);
   kind = kind_(kind);
-  const rows=data_('bookings').filter(r=>bookingKind_(r)===kind && r[B.status]!=='CANCELLED');
+  const rd = findRound_(String(roundId||''));
+  const rows=data_('bookings').filter(r=>bookingKind_(r)===kind && (!rd || bookingRound_(r)===rd.id) && r[B.status]!=='CANCELLED');
   let head, body;
   if (kind==='student') {
     head=['학번','이름','상담 날짜','시작시간','상담 주제'];
@@ -562,7 +650,7 @@ function exportExcel(token, kind) {
     body=rows.map(r=>[r[B.sid],r[B.name],r[B.pname],r[B.phone],r[B.method],r[B.status]==='CONFIRMED'?'확정':'확정 대기',r[B.date],r[B.start],(r[B.prefText]||'').replace(/\n/g,', ')]);
   }
   body=body.map(r=>r.map(safeCell_)).sort((a,b)=>String(a[0]).localeCompare(String(b[0])));
-  const name=(kind==='student'?'학생':'학부모')+'상담명단_'+Utilities.formatDate(new Date(),TZ,'yyyyMMdd_HHmm');
+  const name=(rd?rd.name.replace(/\s+/g,''):(kind==='student'?'학생상담':'학부모상담'))+'명단_'+Utilities.formatDate(new Date(),TZ,'yyyyMMdd_HHmm');
   const file=SpreadsheetApp.create(name);
   const sh=file.getSheets()[0];sh.setName(name.split('_')[0]);
   sh.getRange(1,1,Math.max(body.length+1,2),head.length).setNumberFormat('@');
@@ -685,6 +773,9 @@ function notionCreate_(r) {
   }
   const qa=(r[B.qa]||'').replace(/^'/,'');
   if (qa) props[NP.qa]={rich_text:rtLong_(qa)};
+  const rd=findRound_(bookingRound_(r));
+  const rname=rd ? rd.name : LEGACY_NAME[bookingKind_(r)];
+  if (rname) props[NP.round]={select:{name:String(rname).replace(/,/g,' ').slice(0,100)}};
   const stu=findStudentPage_(r[B.sid], child);
   if (stu) props[NP.student]={relation:[{id:stu}]};
   const children=[];
@@ -782,7 +873,7 @@ function setupNotion() {
   const have=ds.properties||{};
   const need={}; need[NP.title]='title'; need[NP.sid]='rich_text'; need[NP.when]='date'; need[NP.topic]='select';
   need[NP.memo]='rich_text'; need[NP.status]='select'; need[NP.created]='date'; need[NP.bookingId]='rich_text';
-  need[NP.kind]='select'; need[NP.pname]='rich_text'; need[NP.phone]='phone_number'; need[NP.method]='select'; need[NP.prefs]='rich_text'; need[NP.qa]='rich_text';
+  need[NP.kind]='select'; need[NP.pname]='rich_text'; need[NP.phone]='phone_number'; need[NP.method]='select'; need[NP.prefs]='rich_text'; need[NP.qa]='rich_text'; need[NP.round]='select';
   if (cfg.studentDs) need[NP.student]='relation';
   const problems=Object.keys(need).filter(k=>!have[k]||have[k].type!==need[k]).map(k=>k+'('+need[k]+')');
   if (problems.length) throw new Error('노션 속성 이름/형식이 다릅니다: '+problems.join(', '));
