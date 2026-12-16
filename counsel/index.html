@@ -358,9 +358,9 @@ async function changePassword(){
 
 /* 노션 메인 페이지용 교사 버튼: 관리자 화면을 새 창(팝업)으로 엽니다. */
 function startLauncher(){document.body.classList.add('launcherMode');$('appRoot').remove();$('toast').remove();$('launcher').classList.remove('hidden');
-  const target=PAGE_URL+'?mode=admin';const a=$('launchBtn');a.href=target;
+  const a=$('launchBtn');const target=()=>PAGE_URL+'?mode=admin&t='+Date.now();a.href=target();
   a.addEventListener('click',ev=>{const w=Math.min(920,screen.availWidth-40),h=Math.min(980,screen.availHeight-40);const l=Math.max(0,Math.round((screen.availWidth-w)/2)),t=Math.max(0,Math.round((screen.availHeight-h)/2));
-    const win=window.open(target,'counselAdmin','popup=yes,width='+w+',height='+h+',left='+l+',top='+t);if(win){ev.preventDefault();win.focus()}})}
+    const win=window.open(target(),'counselAdmin','popup=yes,width='+w+',height='+h+',left='+l+',top='+t);if(win){ev.preventDefault();win.focus()}})}
 
 /* ===================== 시작 ===================== */
 if(mode==='launcher'){startLauncher();return}
