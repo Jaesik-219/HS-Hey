@@ -1,5 +1,5 @@
 /**
- * 학급 상담 예약 v4.1 (학생 + 학부모 + 사전 질문) - Apps Script(데이터 서버) + GitHub Pages(화면) + Notion
+ * 학급 상담 예약 v4.2 (학생 + 학부모 + 사전 질문 + 지난 시간 일괄 삭제) - Apps Script(데이터 서버) + GitHub Pages(화면) + Notion
  *
  * 화면은 GitHub Pages(HS-Hey 저장소의 counsel 폴더)에 있고, 이 스크립트는 데이터만 주고받습니다.
  *  - 학생 상담: 선착순으로 시간 1개 예약 → 즉시 확정
@@ -8,7 +8,7 @@
  *  - 학생 사전 질문: 관리자 화면에서 질문(최대 10개)을 만들면 학생이 신청할 때 답합니다.
  *    시트 '사전 질문 응답' 탭에는 질문·답변이 칸별로, 노션에는 '사전 질문 응답' 한 칸에 모아 기록됩니다.
  *
- * [업그레이드(v3·v4 → v4.1)]
+ * [업그레이드(v3·v4 → v4.2)]
  * 1) 이 파일을 붙여넣고 저장합니다.
  * 2) setupProject()를 1회 실행합니다. (필요한 열·탭·설정만 추가됩니다. 기존 데이터·비밀번호 유지)
  * 3) setupNotion()을 1회 실행합니다. (노션 속성 점검)
@@ -173,7 +173,7 @@ const API = {
   publicData: publicData, reserve: reserve, requestParent: requestParent,
   adminLogin: adminLogin, adminLogout: adminLogout, changeAdminPassword: changeAdminPassword,
   adminData: adminData, saveSettings: saveSettings, addSlots: addSlots, deleteSlot: deleteSlot,
-  cancelBooking: cancelBooking, confirmParent: confirmParent, saveQuestions: saveQuestions, exportExcel: exportExcel, adminSyncNotion: adminSyncNotion
+  cancelBooking: cancelBooking, confirmParent: confirmParent, saveQuestions: saveQuestions, deletePastSlots: deletePastSlots, exportExcel: exportExcel, adminSyncNotion: adminSyncNotion
 };
 
 function json_(o) {
@@ -410,6 +410,7 @@ function adminData(token) {
     notion:{ready:notionReady_(),done:count('done'),pending:count('pending'),error:count('error')} };
   KINDS.forEach(k=>{ out.settings[k]=kindSettings_(all,k); out.status[k]=state_(out.settings[k]); });
   out.questions = questions_(all);
+  out.serverNow = now_();
   return out;
 }
 function notionLabel_(r) {
@@ -470,6 +471,26 @@ function deleteSlot(token,slotId) {
       throw new Error('학부모가 희망 시간으로 고른 시간입니다. 해당 신청을 먼저 확정하거나 취소하세요.');
     sheet_('slots').deleteRow(i+2);return {ok:true};
   }finally{lock.releaseLock();}
+}
+/**
+ * 이미 끝난 상담 시간(종료 시각이 지난 시간)을 시간표에서 한꺼번에 지웁니다.
+ * 예약명단·사전 질문 응답·노션 기록은 그대로 남습니다.
+ */
+function deletePastSlots(token, kind) {
+  requireAdmin_(token);
+  kind = kind_(kind);
+  const lock=LockService.getScriptLock(); lock.waitLock(15000);
+  try {
+    const sh=sheet_('slots'), rows=data_('slots'), now=now_();
+    const keep=rows.filter(r=>!(slotKind_(r)===kind && r[S.date]+' '+(r[S.end]||r[S.start]) <= now));
+    const removed=rows.length-keep.length;
+    if (!removed) return {deleted:0};
+    const n=HEADERS.slots.length;
+    sh.getRange(2,1,rows.length,n).clearContent();
+    if (keep.length) sh.getRange(2,1,keep.length,n).setValues(keep);
+    SpreadsheetApp.flush();
+    return {deleted:removed};
+  } finally { lock.releaseLock(); }
 }
 /** 예약 취소(학생 예약, 학부모 신청·확정 모두) */
 function cancelBooking(token,bookingId) {

@@ -87,7 +87,7 @@
 
       <section class="section"><h2>🗓 <span id="addTitle">상담 시간 추가</span></h2><label class="label">상담 날짜</label><input id="addDate" class="field" type="date"><div class="gap"></div><div class="fields"><div><label class="label">시작시간</label><input id="addStart" class="field" type="time" value="15:00"></div><div><label class="label">종료시간</label><input id="addEnd" class="field" type="time" value="17:00"></div></div><label class="label">상담 간격</label><select id="addDuration" class="field"><option value="10">10분</option><option value="15">15분</option><option value="20" selected>20분</option><option value="30">30분</option><option value="40">40분</option><option value="60">60분</option></select><div style="margin-top:12px"><button class="primary" id="addSlotsBtn">시간표 생성하기</button></div><p class="hint">학생·학부모 상담 시간이 같은 시각에 겹치지 않도록, 이미 있는 시각은 건너뜁니다.</p></section>
 
-      <section class="section"><h2>⏰ <span id="slotsTitle">상담 시간표</span></h2><div class="list" id="adminSlotsList"></div></section>
+      <section class="section"><h2>⏰ <span id="slotsTitle">상담 시간표</span></h2><div class="tools" style="margin:0 0 8px"><button class="outline" id="deletePastBtn">지난 시간 일괄 삭제</button></div><p class="hint" style="margin-top:0">끝난 상담 시간만 시간표에서 지웁니다. 예약 내역·사전 질문 응답·노션 기록은 그대로 남습니다.</p><div class="list" id="adminSlotsList"></div></section>
 
       <section class="section"><h2>🔗 <span id="linkTitle">접속 링크 / QR</span></h2><img class="qr" id="qrImg" alt="접속 QR코드"><input class="field" id="studentUrl" readonly><div class="tools"><button class="outline" id="copyLinkBtn">주소 복사</button></div><p class="hint">QR 이미지는 외부 QuickChart 서비스에서 만듭니다(접속 주소만 전달).</p></section>
 
@@ -116,7 +116,7 @@ const params=new URLSearchParams(location.search);
 const mode=(params.get('mode')||'').toLowerCase();
 const KIND=params.get('for')==='parent'?'parent':'student';
 const $=id=>document.getElementById(id);
-const state={qKey:null,qDraft:null,pub:null,admin:null,tab:'student',date:'',selected:'',picks:[],busy:false,loading:false,adminLoading:false,token:sessionStorage.getItem('booking_admin_token')||''};
+const state={showPast:false,qKey:null,qDraft:null,pub:null,admin:null,tab:'student',date:'',selected:'',picks:[],busy:false,loading:false,adminLoading:false,token:sessionStorage.getItem('booking_admin_token')||''};
 
 async function api(fn,...args){
   const ctrl=new AbortController();const timer=setTimeout(()=>ctrl.abort(),30000);
@@ -264,7 +264,10 @@ function renderAdmin(){
   $('addTitle').textContent=label+' 상담 시간 추가';$('slotsTitle').textContent=label+' 상담 시간표';$('linkTitle').textContent=label+' 접속 링크 / QR';
   $('listTitle').textContent=P?'학부모 신청 내역':'학생 예약 내역';
   const slots=d.slots.filter(x=>x.kind===tab).sort((a,b)=>(a.date+a.start).localeCompare(b.date+b.start));
-  const books=d.bookings.filter(b=>b.kind===tab&&b.status!=='CANCELLED');
+  const nowS=d.serverNow||'';const isPast=b=>!!(b.date&&nowS&&b.date+' '+(b.end||b.start)<=nowS);
+  const allBooks=d.bookings.filter(b=>b.kind===tab&&b.status!=='CANCELLED');
+  const pastCount=allBooks.filter(isPast).length;
+  const books=state.showPast?allBooks:allBooks.filter(b=>!isPast(b));
   if(P){const req=books.filter(b=>b.status==='REQUESTED').length,conf=books.filter(b=>b.status==='CONFIRMED').length;
     $('m1').textContent=req;$('m1l').textContent='확정 대기';$('m2').textContent=conf;$('m2l').textContent='확정 완료';$('m3').textContent=slots.filter(x=>x.status==='OPEN').length;$('m3l').textContent='남은 시간'}
   else{$('m1').textContent=slots.length;$('m1l').textContent='전체 시간';$('m2').textContent=books.length;$('m2l').textContent='예약 완료';$('m3').textContent=slots.filter(x=>x.status==='OPEN').length;$('m3l').textContent='예약 가능'}
@@ -276,7 +279,8 @@ function renderAdmin(){
   if(!P)renderQuestionEditor();
   // 신청·예약 목록
   const bl=$('bookingsList');bl.replaceChildren();
-  if(!books.length)bl.textContent=P?'아직 학부모 신청이 없습니다.':'아직 예약 내역이 없습니다.';
+  if(pastCount){const tg=el('button','outline mini',state.showPast?'지난 상담 '+pastCount+'건 숨기기':'지난 상담 '+pastCount+'건 보기');tg.style.marginBottom='6px';tg.onclick=()=>{state.showPast=!state.showPast;renderAdmin()};bl.append(tg)}
+  if(!books.length)bl.append(el('p','hint',P?'예정된 학부모 신청이 없습니다.':'예정된 예약이 없습니다.'));
   const slotById=Object.fromEntries(d.slots.map(x=>[x.id,x]));
   books.slice().sort((a,b)=>{if(P&&a.status!==b.status)return a.status==='REQUESTED'?-1:1;return((a.date||'')+(a.start||'')+a.created).localeCompare((b.date||'')+(b.start||'')+b.created)}).forEach(b=>{
     const row=el('div','item'),meta=el('div','meta');
@@ -304,7 +308,9 @@ function renderAdmin(){
   // 시간표
   const sl=$('adminSlotsList');sl.replaceChildren();if(!slots.length)sl.textContent='생성된 상담 시간이 없습니다.';
   const wanted={};if(P)d.bookings.filter(b=>b.kind==='parent'&&b.status==='REQUESTED').forEach(b=>b.prefs.forEach(id=>wanted[id]=(wanted[id]||0)+1));
-  slots.forEach(x=>{const row=el('div','item'),meta=el('div','meta');meta.append(el('b',null,x.date+' '+x.start+' ~ '+x.end),el('small',null,x.status==='OPEN'?(P?'비어 있음'+(wanted[x.id]?' · 희망 '+wanted[x.id]+'명':''):'예약 가능'):(P?'확정됨':'예약 마감')));row.append(meta);
+  const pastSlots=slots.filter(x=>nowS&&x.date+' '+(x.end||x.start)<=nowS).length;
+  $('deletePastBtn').textContent='지난 시간 일괄 삭제'+(pastSlots?' ('+pastSlots+'개)':'');$('deletePastBtn').disabled=!pastSlots;
+  slots.forEach(x=>{const past=nowS&&x.date+' '+(x.end||x.start)<=nowS;const row=el('div','item'),meta=el('div','meta');meta.append(el('b',null,x.date+' '+x.start+' ~ '+x.end),el('small',null,(past?'지난 시간 · ':'')+(x.status==='OPEN'?(P?'비어 있음'+(wanted[x.id]?' · 희망 '+wanted[x.id]+'명':''):'예약 가능'):(P?'확정됨':'예약 마감'))));if(past)row.style.opacity='.55';row.append(meta);
     if(x.status==='OPEN'){const btn=el('button','outline mini','시간 삭제');btn.onclick=async()=>{if(!confirm('이 상담 시간을 삭제할까요?'))return;try{await api('deleteSlot',state.token,x.id);await loadAdmin();toast('시간이 삭제되었습니다.')}catch(e){err(e)}};row.append(btn)}
     sl.append(row)});
   const url=P?PAGE_URL+'?for=parent':PAGE_URL;
@@ -357,6 +363,7 @@ document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{state.tab=t.dataset.
 $('saveSettingsBtn').onclick=()=>runAdmin('saveSettings',[{title:val('aTitle'),location:val('aLocation'),notice:val('aNotice'),openAt:val('aOpen'),closeAt:val('aClose')},state.tab],'saveSettingsBtn',(state.tab==='parent'?'학부모':'학생')+' 운영 설정을 저장했습니다.');
 $('addSlotsBtn').onclick=()=>runAdmin('addSlots',[{date:val('addDate'),start:val('addStart'),end:val('addEnd'),duration:val('addDuration'),kind:state.tab}],'addSlotsBtn',r=>r.created+'개 시간이 생성되었습니다.');
 $('refreshAdminBtn').onclick=loadAdmin;
+$('deletePastBtn').onclick=async()=>{const label=state.tab==='parent'?'학부모':'학생';if(!confirm(label+' 상담 시간표에서 이미 끝난 시간을 모두 지울까요?\n예약 내역·사전 질문 응답·노션 기록은 남고, 지운 시간은 되돌릴 수 없습니다.'))return;const b=$('deletePastBtn');b.disabled=true;try{const r=await api('deletePastSlots',state.token,state.tab);toast(r.deleted?'지난 시간 '+r.deleted+'개를 지웠습니다.':'지울 지난 시간이 없습니다.');await loadAdmin()}catch(e){err(e);b.disabled=false}};
 $('addQuestionBtn').onclick=()=>{if(!state.qDraft)state.qDraft=[];if(state.qDraft.length>=10)return toast('질문은 최대 10개까지입니다.');state.qDraft.push({q:'',required:false});renderQuestionEditor();const ins=document.querySelectorAll('#questionEditor input[type=text]');if(ins.length)ins[ins.length-1].focus()};
 $('saveQuestionsBtn').onclick=async()=>{const b=$('saveQuestionsBtn');const list=(state.qDraft||[]).map(q=>({q:q.q.trim(),required:!!q.required})).filter(q=>q.q);
   if(!confirm(list.length?'사전 질문 '+list.length+'개를 저장할까요? 학생 신청 화면에 바로 나타납니다.':'사전 질문을 모두 지울까요?'))return;
