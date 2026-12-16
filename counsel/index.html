@@ -362,8 +362,11 @@ async function changePassword(){
 /* 노션 메인 페이지용 교사 버튼: 관리자 화면을 새 창(팝업)으로 엽니다. */
 function startLauncher(){document.body.classList.add('launcherMode');$('appRoot').remove();$('toast').remove();$('launcher').classList.remove('hidden');
   const a=$('launchBtn');const target=()=>PAGE_URL+'?mode=admin&t='+Date.now();a.href=target();
-  a.addEventListener('click',ev=>{const w=Math.min(920,screen.availWidth-40),h=Math.min(980,screen.availHeight-40);const l=Math.max(0,Math.round((screen.availWidth-w)/2)),t=Math.max(0,Math.round((screen.availHeight-h)/2));
-    const win=window.open(target(),'counselAdmin','popup=yes,width='+w+',height='+h+',left='+l+',top='+t);if(win){ev.preventDefault();win.focus()}})}
+  // 링크 자체의 새 탭 열기는 항상 막고, 창은 한 번만 엽니다(엣지에서 창이 2개 뜨던 문제).
+  let opening=false;
+  a.addEventListener('click',ev=>{ev.preventDefault();if(opening)return;opening=true;setTimeout(()=>opening=false,1500);
+    const sc=window.screen;const w=Math.min(920,sc.availWidth-40),h=Math.min(980,sc.availHeight-40);const l=Math.max(0,Math.round((sc.availWidth-w)/2)),t=Math.max(0,Math.round((sc.availHeight-h)/2));
+    const win=window.open(target(),'counselAdmin','popup=yes,width='+w+',height='+h+',left='+l+',top='+t);if(win){try{win.focus()}catch(e){}}})}
 
 /* ===================== 시작 ===================== */
 if(mode==='launcher'){startLauncher();return}
