@@ -1,5 +1,5 @@
 /**
- * 학급 상담 예약 v5.0 (상담 회차 관리) - Apps Script(데이터 서버) + GitHub Pages(화면) + Notion
+ * 학급 상담 예약 v5.1 (상담 회차 관리, 질문별 글자수 제한, 사전 질문 답은 노션 본문에만) - Apps Script(데이터 서버) + GitHub Pages(화면) + Notion
  *
  * 화면은 GitHub Pages(HS-Hey 저장소의 counsel 폴더)에 있고, 이 스크립트는 데이터만 주고받습니다.
  *  - 상담 회차: 학생·학부모 상담을 회차(예: 2학기 2차 학생 상담)로 나눠 관리합니다.
@@ -9,7 +9,8 @@
  *  - 학부모 상담: 희망 시간을 여러 개 신청 → 교사가 관리자 화면에서 1개로 확정
  *  - 모든 신청은 노션 '상담 신청' DB에 자동 기록됩니다(구분·상담 회차 포함).
  *  - 학생 사전 질문: 회차마다 질문(최대 10개)을 만들면 학생이 신청할 때 답합니다.
- *    시트 '사전 질문 응답' 탭에는 질문·답변이 칸별로, 노션에는 '사전 질문 응답' 한 칸에 모아 기록됩니다.
+ *    질문마다 답 글자수 제한(500·1,000·2,000자)을 정할 수 있습니다.
+ *    시트 '사전 질문 응답' 탭에는 질문·답변이 칸별로, 노션에는 페이지 본문에 질문별로 모아 기록됩니다.
  *
  * [업그레이드(v3·v4 → v5.0)]
  * 1) 이 파일을 붙여넣고 저장합니다.
@@ -42,7 +43,9 @@ const R = { id:0, kind:1, name:2, notice:3, location:4, openAt:5, closeAt:6, que
 // 예약명단 열 번호(0부터)
 const B = { id:0, sid:1, name:2, date:3, start:4, slot:5, status:6, created:7, end:8, topic:9, memo:10, nst:11, npage:12,
             kind:13, pname:14, phone:15, method:16, prefIds:17, prefText:18, qa:19, round:20 };
-const MAX_QUESTIONS = 10, MAX_ANSWER = 500;
+const MAX_QUESTIONS = 10, MAX_ANSWER = 2000, DEFAULT_ANSWER = 500; // 질문 10개×2,000자도 시트 한 칸(5만 자) 안에 들어갑니다.
+const ANSWER_LIMITS = [500, 1000, 2000];
+function qMax_(v) { const n=Number(v); return ANSWER_LIMITS.indexOf(n)>=0 ? n : DEFAULT_ANSWER; }
 const NCOL = HEADERS.bookings.length;
 const TOPICS = ['학업','진로·진학','교우관계','생활','기타'];
 const METHODS = ['대면','유선','대면 및 유선'];
@@ -255,17 +258,17 @@ function kindSettings_(all, kind) {
 function questions_(all) {
   try {
     const list = JSON.parse((all || settings_()).questions || '[]');
-    return Array.isArray(list) ? list.filter(x=>x && x.q).slice(0,MAX_QUESTIONS).map(x=>({q:String(x.q), required:!!x.required})) : [];
+    return Array.isArray(list) ? list.filter(x=>x && x.q).slice(0,MAX_QUESTIONS).map(x=>({q:String(x.q), required:!!x.required, max:qMax_(x.max)})) : [];
   } catch(e) { return []; }
 }
-function questionsKey_(list) { return JSON.stringify(list.map(x=>[x.q,x.required?1:0])); }
+function questionsKey_(list) { return JSON.stringify(list.map(x=>[x.q,x.required?1:0,x.max||DEFAULT_ANSWER])); }
 function slotKind_(r) { return kind_(r[S.kind]); }
 /* ----- 상담 회차 ----- */
 function legacyId_(kind) { return 'legacy-'+kind; }
 function slotRound_(r) { return r[S.round] || legacyId_(slotKind_(r)); }
 function bookingRound_(r) { return r[B.round] || legacyId_(bookingKind_(r)); }
 function parseQs_(text) {
-  try { const list=JSON.parse(text||'[]'); return Array.isArray(list) ? list.filter(x=>x&&x.q).slice(0,MAX_QUESTIONS).map(x=>({q:String(x.q),required:!!x.required})) : []; }
+  try { const list=JSON.parse(text||'[]'); return Array.isArray(list) ? list.filter(x=>x&&x.q).slice(0,MAX_QUESTIONS).map(x=>({q:String(x.q),required:!!x.required,max:qMax_(x.max)})) : []; }
   catch(e) { return []; }
 }
 function rounds_() {
@@ -324,7 +327,7 @@ function publicData(kind) {
     .map(r=>({id:r[S.id],date:r[S.date],start:r[S.start],end:r[S.end],available:r[S.status]==='OPEN'})) : [];
   return { kind:kind, round:rd?rd.id:'', settings:s,
            status:state_(s), serverNow:now_(), slots:slots, topics:TOPICS, methods:METHODS, maxPrefs:MAX_PREFS,
-           questions:qs, questionsKey:questionsKey_(qs) };
+           questions:qs, questionsKey:questionsKey_(qs), maxAnswer:MAX_ANSWER };
 }
 
 function reserve(payload) {
@@ -347,7 +350,7 @@ function reserve(payload) {
     const s = rd, qs = rd.questions;
     if (qs.length && String(payload && payload.questionsKey || '') !== questionsKey_(qs))
       throw new Error('선생님이 사전 질문을 바꿨습니다. 새로고침한 뒤 다시 답해 주세요.');
-    const answers = qs.map((q,i)=>safeText_(rawAnswers[i],MAX_ANSWER).replace(/\r/g,'').replace(/\n{2,}/g,'\n'));
+    const answers = qs.map((q,i)=>safeText_(rawAnswers[i],q.max||DEFAULT_ANSWER).replace(/\r/g,'').replace(/\n{2,}/g,'\n'));
     qs.forEach((q,i)=>{ if (q.required && !answers[i]) throw new Error('사전 질문 '+(i+1)+'번에 답해 주세요.'); });
     if (state_(s) !== 'OPEN') throw new Error('현재 상담 예약 접수 시간이 아닙니다.');
     const bookings = data_('bookings');
@@ -622,7 +625,7 @@ function qaText_(qs, answers) {
 function saveQuestions(token, list, roundId) {
   requireAdmin_(token);
   if (!Array.isArray(list)) throw new Error('질문 목록이 올바르지 않습니다.');
-  const clean = list.map(x=>({q:safeText_(x && x.q,200), required:!!(x && x.required)})).filter(x=>x.q);
+  const clean = list.map(x=>({q:safeText_(x && x.q,200), required:!!(x && x.required), max:qMax_(x && x.max)})).filter(x=>x.q);
   if (clean.length > MAX_QUESTIONS) throw new Error('사전 질문은 최대 '+MAX_QUESTIONS+'개까지 만들 수 있습니다.');
   const lock=LockService.getScriptLock(); lock.waitLock(15000);
   try {
@@ -772,7 +775,7 @@ function notionCreate_(r) {
     props[NP.prefs]={rich_text:rt_(r[B.prefText])};
   }
   const qa=(r[B.qa]||'').replace(/^'/,'');
-  if (qa) props[NP.qa]={rich_text:rtLong_(qa)};
+  // 사전 질문 답은 노션 속성 칸에는 넣지 않고 페이지 본문에만 모아 넣습니다.
   const rd=findRound_(bookingRound_(r));
   const rname=rd ? rd.name : LEGACY_NAME[bookingKind_(r)];
   if (rname) props[NP.round]={select:{name:String(rname).replace(/,/g,' ').slice(0,100)}};
@@ -873,7 +876,7 @@ function setupNotion() {
   const have=ds.properties||{};
   const need={}; need[NP.title]='title'; need[NP.sid]='rich_text'; need[NP.when]='date'; need[NP.topic]='select';
   need[NP.memo]='rich_text'; need[NP.status]='select'; need[NP.created]='date'; need[NP.bookingId]='rich_text';
-  need[NP.kind]='select'; need[NP.pname]='rich_text'; need[NP.phone]='phone_number'; need[NP.method]='select'; need[NP.prefs]='rich_text'; need[NP.qa]='rich_text'; need[NP.round]='select';
+  need[NP.kind]='select'; need[NP.pname]='rich_text'; need[NP.phone]='phone_number'; need[NP.method]='select'; need[NP.prefs]='rich_text'; need[NP.round]='select';
   if (cfg.studentDs) need[NP.student]='relation';
   const problems=Object.keys(need).filter(k=>!have[k]||have[k].type!==need[k]).map(k=>k+'('+need[k]+')');
   if (problems.length) throw new Error('노션 속성 이름/형식이 다릅니다: '+problems.join(', '));
