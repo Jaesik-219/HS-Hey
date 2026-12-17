@@ -31,9 +31,9 @@
           <div><label class="label" for="studentName">이름</label><input class="field" id="studentName" placeholder="이름" maxlength="30" autocomplete="off"></div>
         </div>
         <div class="gap"></div>
-        <label class="label" for="topic">상담 주제</label>
+        <div id="topicBox">        <label class="label" for="topic">상담 주제</label>
         <select class="field" id="topic"><option value="">주제를 선택하세요</option><option>학업</option><option>진로·진학</option><option>교우관계</option><option>생활</option><option>기타</option></select>
-        <div class="gap"></div>
+        <div class="gap"></div></div>
         <label class="label" for="memo">선생님께 미리 하고 싶은 이야기 (선택)</label>
         <textarea class="field" id="memo" maxlength="300" placeholder="상담 때 이야기하고 싶은 내용을 짧게 적어 주세요."></textarea>
         <p class="info">적은 내용은 담임선생님만 볼 수 있어요. 쓰는 내용은 이 기기에 자동으로 임시 저장돼요. <span id="draftNote"></span></p>
@@ -147,6 +147,7 @@ const isParent=()=>KIND==='parent';
 /* ===================== 신청 화면 ===================== */
 function renderPublic(){
   const p=state.pub;if(!p)return;
+  $('topicBox').classList.toggle('hidden',!!p.noTopic||isParent());
   $('pageTitle').textContent=p.settings.title;
   $('noticeText').textContent='\n'+(p.settings.notice||'등록된 공지사항이 없습니다.');
   $('locationText').textContent='상담 장소: '+(p.settings.location||'별도 안내');
@@ -230,7 +231,7 @@ async function submitStudent(){
   const id=$('studentId').value.trim(),name=$('studentName').value.trim(),topic=$('topic').value,memo=$('memo').value.trim();
   if(!/^\d{4,12}$/.test(id))return toast('학번은 숫자 4~12자리로 입력해 주세요.');
   if(name.length<2)return toast('이름을 입력해 주세요.');
-  if(!topic){$('topic').focus();return toast('상담 주제를 선택해 주세요.')}
+  if(!topic&&!(state.pub&&state.pub.noTopic)){$('topic').focus();return toast('상담 주제를 선택해 주세요.')}
   const answers=collectAnswers();if(!answers)return;
   if(!state.selected||state.busy)return;
   state.busy=true;renderPublic();
@@ -365,7 +366,7 @@ function downloadCsv(){
   const rid=state.round[state.tab];const books=d.bookings.filter(b=>b.kind===state.tab&&(!d.rounds||b.round===rid)&&b.status!=='CANCELLED');
   const slotById=Object.fromEntries(d.slots.map(x=>[x.id,x]));
   const rows=P?[['자녀 학번','자녀 이름','보호자 성함','연락처','상담 방식','상태','확정 일시','희망 시간'],...books.map(b=>[b.studentId,b.name,b.parentName,b.phone,b.method,b.status==='CONFIRMED'?'확정':'확정 대기',b.status==='CONFIRMED'?b.date+' '+b.start:'',b.prefs.map(id=>slotById[id]).filter(Boolean).map(slotText).join(', ')])]
-    :[['학번','이름','상담 날짜','시작시간','상담 주제'],...books.filter(b=>b.status==='CONFIRMED').map(b=>[b.studentId,b.name,b.date,b.start,b.topic||''])];
+    :[['학번','이름','상담 날짜','시작시간'],...books.filter(b=>b.status==='CONFIRMED').map(b=>[b.studentId,b.name,b.date,b.start])];
   const csv=rows.map(r=>r.map(s=>{let v=String(s??'');if(/^[=+@\-]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"'}).join(',')).join('\r\n');
   const url=URL.createObjectURL(new Blob(['﻿'+csv],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download=(P?'학부모':'학생')+'상담명단.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
 async function changePassword(){

@@ -1,5 +1,5 @@
 /**
- * 학급 상담 예약 v5.1 (상담 회차 관리, 질문별 글자수 제한, 사전 질문 답은 노션 본문에만) - Apps Script(데이터 서버) + GitHub Pages(화면) + Notion
+ * 학급 상담 예약 v5.2 (상담 회차 관리, 질문별 글자수 제한, 사전 질문 답은 노션 본문에만, 상담 주제 없음) - Apps Script(데이터 서버) + GitHub Pages(화면) + Notion
  *
  * 화면은 GitHub Pages(HS-Hey 저장소의 counsel 폴더)에 있고, 이 스크립트는 데이터만 주고받습니다.
  *  - 상담 회차: 학생·학부모 상담을 회차(예: 2학기 2차 학생 상담)로 나눠 관리합니다.
@@ -326,7 +326,7 @@ function publicData(kind) {
   const slots = rd ? data_('slots').filter(r=>slotKind_(r)===kind && slotRound_(r)===rd.id)
     .map(r=>({id:r[S.id],date:r[S.date],start:r[S.start],end:r[S.end],available:r[S.status]==='OPEN'})) : [];
   return { kind:kind, round:rd?rd.id:'', settings:s,
-           status:state_(s), serverNow:now_(), slots:slots, topics:TOPICS, methods:METHODS, maxPrefs:MAX_PREFS,
+           status:state_(s), serverNow:now_(), slots:slots, noTopic:true, methods:METHODS, maxPrefs:MAX_PREFS,
            questions:qs, questionsKey:questionsKey_(qs), maxAnswer:MAX_ANSWER };
 }
 
@@ -334,11 +334,9 @@ function reserve(payload) {
   const id = safeText_(payload && payload.studentId,20);
   const name = safeText_(payload && payload.name,30);
   const slotId = safeText_(payload && payload.slotId,80);
-  const topic = safeText_(payload && payload.topic,20);
   const memo = safeText_(payload && payload.memo,300);
   if (!/^\d{4,12}$/.test(id)) throw new Error('학번은 숫자 4~12자리로 입력해 주세요.');
   if (name.length < 2 || !/^[가-힣a-zA-Z\s]{2,30}$/.test(name)) throw new Error('이름을 정확히 입력해 주세요.');
-  if (!TOPICS.includes(topic)) throw new Error('상담 주제를 선택해 주세요.');
   if (!slotId) throw new Error('상담 시간을 선택해 주세요.');
   const rawAnswers = Array.isArray(payload && payload.answers) ? payload.answers.slice(0,MAX_QUESTIONS) : [];
   const lock = LockService.getScriptLock();
@@ -367,7 +365,7 @@ function reserve(payload) {
     const newRow=emptyRow_();
     newRow[B.id]=reservationId; newRow[B.sid]=id; newRow[B.name]=name; newRow[B.date]=row[S.date]; newRow[B.start]=row[S.start];
     newRow[B.slot]=slotId; newRow[B.status]='CONFIRMED'; newRow[B.created]=now_(); newRow[B.end]=row[S.end];
-    newRow[B.topic]=topic; newRow[B.memo]=safeCell_(memo); newRow[B.nst]='SYNCING@'+Date.now(); newRow[B.kind]='student'; newRow[B.round]=rd.id;
+    newRow[B.topic]=''; newRow[B.memo]=safeCell_(memo); newRow[B.nst]='SYNCING@'+Date.now(); newRow[B.kind]='student'; newRow[B.round]=rd.id;
     if (qs.length) newRow[B.qa]=safeCell_(qaText_(qs,answers));
     bookingsSh.appendRow(newRow);
     if (qs.length) {
@@ -646,8 +644,8 @@ function exportExcel(token, kind, roundId) {
   const rows=data_('bookings').filter(r=>bookingKind_(r)===kind && (!rd || bookingRound_(r)===rd.id) && r[B.status]!=='CANCELLED');
   let head, body;
   if (kind==='student') {
-    head=['학번','이름','상담 날짜','시작시간','상담 주제'];
-    body=rows.filter(r=>r[B.status]==='CONFIRMED').map(r=>[r[B.sid],r[B.name],r[B.date],r[B.start],r[B.topic]]);
+    head=['학번','이름','상담 날짜','시작시간'];
+    body=rows.filter(r=>r[B.status]==='CONFIRMED').map(r=>[r[B.sid],r[B.name],r[B.date],r[B.start]]);
   } else {
     head=['자녀 학번','자녀 이름','보호자 성함','연락처','상담 방식','상태','확정 날짜','확정 시간','희망 시간'];
     body=rows.map(r=>[r[B.sid],r[B.name],r[B.pname],r[B.phone],r[B.method],r[B.status]==='CONFIRMED'?'확정':'확정 대기',r[B.date],r[B.start],(r[B.prefText]||'').replace(/\n/g,', ')]);
@@ -762,7 +760,6 @@ function notionCreate_(r) {
   props[NP.kind]={select:{name:KIND_LABEL[bookingKind_(r)]}};
   props[NP.sid]={rich_text:rt_(r[B.sid])};
   const when=whenProp_(r); if (when) props[NP.when]=when;
-  if (r[B.topic]) props[NP.topic]={select:{name:r[B.topic]}};
   props[NP.memo]={rich_text:rt_(r[B.memo].replace(/^'/,''))};
   props[NP.status]={select:{name:notionStatus_(r)}};
   const createdIso=isoKst_(r[B.created]);
@@ -874,7 +871,7 @@ function setupNotion() {
   if (!cfg.token || !cfg.ds) throw new Error('스크립트 속성에 NOTION_TOKEN, NOTION_DATA_SOURCE_ID를 먼저 넣으세요.');
   const ds=notionApi_('get','/data_sources/'+cfg.ds);
   const have=ds.properties||{};
-  const need={}; need[NP.title]='title'; need[NP.sid]='rich_text'; need[NP.when]='date'; need[NP.topic]='select';
+  const need={}; need[NP.title]='title'; need[NP.sid]='rich_text'; need[NP.when]='date';
   need[NP.memo]='rich_text'; need[NP.status]='select'; need[NP.created]='date'; need[NP.bookingId]='rich_text';
   need[NP.kind]='select'; need[NP.pname]='rich_text'; need[NP.phone]='phone_number'; need[NP.method]='select'; need[NP.prefs]='rich_text'; need[NP.round]='select';
   if (cfg.studentDs) need[NP.student]='relation';
