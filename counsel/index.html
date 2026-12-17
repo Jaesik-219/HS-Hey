@@ -36,7 +36,7 @@
         <div class="gap"></div>
         <label class="label" for="memo">선생님께 미리 하고 싶은 이야기 (선택)</label>
         <textarea class="field" id="memo" maxlength="300" placeholder="상담 때 이야기하고 싶은 내용을 짧게 적어 주세요."></textarea>
-        <p class="info">적은 내용은 담임선생님만 볼 수 있어요.</p>
+        <p class="info">적은 내용은 담임선생님만 볼 수 있어요. 쓰는 내용은 이 기기에 자동으로 임시 저장돼요. <span id="draftNote"></span></p>
       </section>
 
       <section class="section hidden" id="questionSection" data-kind="student">
@@ -193,13 +193,29 @@ function renderPublic(){
   if(isParent()){btn.disabled=!state.picks.length||p.status!=='OPEN'||state.busy;btn.textContent=state.busy?'신청 처리 중…':state.picks.length?'희망 시간 '+state.picks.length+'개로 상담 신청':'가능한 상담 시간을 골라 주세요'}
   else{const sel=p.slots.find(s=>s.id===state.selected);btn.disabled=!state.selected||p.status!=='OPEN'||state.busy;btn.textContent=state.busy?'예약 처리 중…':sel?sel.date+' '+sel.start+' 예약 확정':'상담 시간을 선택해 주세요'}
 }
+/* 임시 저장: 상담 주제·하고 싶은 이야기·사전 질문 답을 이 기기(브라우저)에만 자동 저장합니다.
+   새로고침하거나 창을 닫아도 다시 열면 이어서 쓸 수 있고, 예약이 완료되면 지웁니다.
+   학번·이름은 저장하지 않습니다. 7일이 지나면 버립니다. */
+function draftKey(){return 'counsel_draft_'+((state.pub&&state.pub.round)||'none')}
+function readDraft(){try{const d=JSON.parse(localStorage.getItem(draftKey())||'null');if(!d||Date.now()-d.t>7*864e5){localStorage.removeItem(draftKey());return null}return d}catch(e){return null}}
+function saveDraft(){if(isParent()||!state.pub)return;try{const a={};document.querySelectorAll('#questionList textarea').forEach(t=>{if(t.value.trim())a[t.dataset.q]=t.value});
+  const d={t:Date.now(),topic:$('topic').value,memo:$('memo').value,a:a};
+  if(!d.topic&&!d.memo.trim()&&!Object.keys(a).length){localStorage.removeItem(draftKey());return}
+  localStorage.setItem(draftKey(),JSON.stringify(d));const n=$('draftNote');if(n)n.textContent='✓ 이 기기에 임시 저장됨 '+new Date().toTimeString().slice(0,5)}catch(e){}}
+function clearDraft(){try{localStorage.removeItem(draftKey())}catch(e){}}
+function restoreDraftBasics(){if(isParent()||state.draftRound===draftKey())return;state.draftRound=draftKey();const d=readDraft();if(!d)return;
+  if(d.topic&&!$('topic').value)$('topic').value=d.topic;if(d.memo&&!$('memo').value)$('memo').value=d.memo;
+  state.qKey=null;/* 질문 칸을 다시 그리며 저장된 답을 채웁니다 */
+  if(d.topic||d.memo||Object.keys(d.a||{}).length)toast('작성하던 내용을 불러왔어요.')}
+let draftTimer=null;function queueDraft(){clearTimeout(draftTimer);draftTimer=setTimeout(saveDraft,400)}
 /* 학생 사전 질문: 질문이 바뀔 때만 다시 그려서 쓰던 답이 지워지지 않게 합니다. */
 function renderQuestions(p){
+  restoreDraftBasics();
   const qs=(p.questions||[]);const sec=$('questionSection');
   if(isParent()||!qs.length){sec.classList.add('hidden');state.qKey=p.questionsKey||'';$('questionList').replaceChildren();return}
   sec.classList.remove('hidden');
   if(state.qKey===p.questionsKey)return;
-  const old={};document.querySelectorAll('#questionList textarea').forEach(t=>old[t.dataset.q]=t.value);
+  const old=Object.assign({},(readDraft()||{}).a||{});document.querySelectorAll('#questionList textarea').forEach(t=>{if(t.value)old[t.dataset.q]=t.value});
   state.qKey=p.questionsKey;const box=$('questionList');box.replaceChildren();
   qs.forEach((q,i)=>{const w=el('div','qitem');const lab=el('label','label','Q'+(i+1)+'. '+q.q);lab.htmlFor='qa'+i;if(q.required)lab.append(el('span','req','*'));
     const t=el('textarea','field');t.id='qa'+i;t.maxLength=500;t.dataset.q=q.q;t.placeholder=q.required?'답을 적어 주세요.':'(선택) 답을 적어 주세요.';t.value=old[q.q]||'';
@@ -217,9 +233,9 @@ async function submitStudent(){
   const answers=collectAnswers();if(!answers)return;
   if(!state.selected||state.busy)return;
   state.busy=true;renderPublic();
-  try{const r=await api('reserve',{studentId:id,name:name,slotId:state.selected,topic:topic,memo:memo,answers:answers,questionsKey:(state.pub&&state.pub.questionsKey)||''});$('memo').value='';document.querySelectorAll('#questionList textarea').forEach(t=>t.value='');
+  try{const r=await api('reserve',{studentId:id,name:name,slotId:state.selected,topic:topic,memo:memo,answers:answers,questionsKey:(state.pub&&state.pub.questionsKey)||''});$('memo').value='';$('topic').value='';document.querySelectorAll('#questionList textarea').forEach(t=>t.value='');clearDraft();const dn=$('draftNote');if(dn)dn.textContent='';
     alert('✅ 상담 예약이 완료되었습니다!\n'+r.name+' 학생\n'+r.date+' '+r.start+'\n\n예약 변경은 선생님께 문의하세요.')}
-  catch(e){err(e)}finally{state.selected='';state.busy=false;await loadPublic()}
+  catch(e){saveDraft();const m=String(e.message||e);alert('⚠️ '+m+'\n\n작성한 내용은 그대로 남아 있어요.'+(/예약한 시간|마감|지난 시간|찾지 못했/.test(m)?' 다른 시간을 골라 다시 눌러 주세요.':''))}finally{state.selected='';state.busy=false;await loadPublic()}
 }
 async function submitParent(){
   const payload={studentId:$('pStudentId').value.trim(),childName:$('pChildName').value.trim(),parentName:$('pParentName').value.trim(),phone:$('pPhone').value.trim(),method:$('pMethod').value,memo:$('pMemo').value.trim(),slotIds:state.picks.slice()};
@@ -373,6 +389,7 @@ if(mode==='launcher'){startLauncher();return}
 document.querySelectorAll('[data-kind]').forEach(s=>s.classList.toggle('hidden',s.dataset.kind!==KIND));
 if(isParent()){document.title='학부모 상담 신청';$('slotStepTitle').textContent='가능한 상담 시간 고르기 (여러 개)';$('slotHint').textContent='가능한 시간을 모두 눌러 주세요. 담임교사가 그중 하나로 확정해 안내드립니다. 🔒 표시는 이미 마감된 시간입니다.'}
 $('submitBtn').onclick=()=>isParent()?submitParent():submitStudent();
+$('publicScreen').addEventListener('input',queueDraft);$('publicScreen').addEventListener('change',queueDraft);
 $('loginBtn').onclick=login;$('adminPin').addEventListener('keydown',e=>{if(e.key==='Enter')login()});
 document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{state.tab=t.dataset.tab;renderAdmin()});
 $('roundSelect').onchange=e=>{state.round[state.tab]=e.target.value;renderAdmin()};
